@@ -1,6 +1,7 @@
 {
 	"compilerOptions": {
 		"strict": true,
+		"allowJs": true,
 		"module": "commonjs",
 		"moduleResolution": "node",
 		"target": "es2019",

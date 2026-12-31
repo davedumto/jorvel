@@ -21,6 +21,8 @@
 	},
 	"scripts": {
 		"build": "n8n-node build",
+		"vendor": "node scripts/vendor/noble.mjs",
+		"check-package": "node scripts/check-package.mjs",
 		"build:watch": "tsc --watch",
 		"dev": "n8n-node dev",
 		"lint": "n8n-node lint && eslint -c eslint.extra.config.mjs src/gateway src/core",
@@ -51,8 +53,12 @@
 	},
 	"devDependencies": {
 		"@n8n/node-cli": "*",
+		"@noble/curves": "1.9.7",
+		"@noble/hashes": "1.8.0",
 		"@vitest/coverage-v8": "^4.1.12",
+		"esbuild": "0.28.2",
 		"eslint": "9.32.0",
+		"ethers": "6.17.0",
 		"n8n-workflow": "1.120.14",
 		"prettier": "3.10.3",
 		"release-it": "^21.1.0",

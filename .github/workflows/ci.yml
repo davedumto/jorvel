@@ -41,6 +41,9 @@ jobs:
       - name: Run build
         run: 'npm run build'
 
+      - name: Check what would be published
+        run: 'npm run check-package'
+
       - name: Run tests
         run: 'npm test'
 
