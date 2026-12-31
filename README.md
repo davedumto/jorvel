@@ -2,12 +2,12 @@
 
 n8n community nodes for USDC and EURC payments on [Arc](https://docs.arc.io).
 
-**Status: in development, not published.** The Arc Payment Trigger, Arc Send and the credential work on testnet. Do not rely on any of it for mainnet payments yet.
+**Status: in development, not published.** The three nodes and the credential are built for testnet and mainnet. Do not rely on any of it for mainnet payments yet.
 
 | Part | What it does or will do | Today |
 | --- | --- | --- |
 | Arc Payment Trigger | Starts a workflow when USDC or EURC arrives on Arc | Works |
-| Arc Pay-to-Run | Charges USDC before a workflow runs | Refuses every request with HTTP 501 |
+| Arc Pay-to-Run | Charges USDC before a workflow runs | Works |
 | Arc Send | Sends USDC or EURC on Arc, and reads and withdraws the Gateway balance | Works |
 | Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Works. Its connection test checks that the RPC URL answers; activating a workflow checks that it is on the chosen network |
 
@@ -20,6 +20,20 @@ Each payment to the watched address starts one run, with the transaction hash, b
 - **A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded.** Replay from block recovers it.
 - Renaming the node, or changing the network or watched address, starts again from the latest block.
 - **Publishing or activating fails if the WebSocket URL cannot open.** Check the URL, or turn on Compatibility Mode to check once a minute over HTTP. The WebSocket connection does not use a proxy set for n8n, so behind a required proxy you need that mode. After a restart an unreachable socket does not stop the workflow: the trigger warns in n8n's log and checks once a minute until you activate it again.
+
+## Arc Pay-to-Run
+
+A webhook trigger that charges USDC for each run, through [Circle Gateway Nanopayments](https://developers.circle.com/gateway/nanopayments). The payer signs off-chain and pays no gas. Earnings collect in the Gateway balance of the credential's receiving address, which Arc Send withdraws. The node needs no private key.
+
+Set a **Price** (at least 0.000001 USDC), a **Description** and a **Reply Mode**. Each paid run outputs `payer`, `amount`, `network`, `transferId` and the request `body`.
+
+- **Payers send `POST`** to the webhook URL with an x402 client, such as the one in Circle's [buyer quickstart](https://developers.circle.com/gateway/nanopayments/quickstarts/buyer), and need a Gateway balance. A request without payment gets `402` and starts no run.
+- **Receipt** mode replies at once with the transfer ID, so deliver the result another way, such as to a callback URL in the request body. **Wait** mode replies with the workflow's result, and fits only workflows that finish within n8n Cloud's 100 seconds.
+- **If your workflow fails, the payment stays settled.** `payer` and `transferId` are in the trigger output, so an error branch in the same workflow can refund with Arc Send.
+- **One signature, one run.** A signature presented again, to any workflow, gets `409`. The one exception: the same signature sent to two workflows at the same instant, with a Gateway timeout at that moment, can run both for one charge.
+- **Other replies:** `503` means the payment could not be checked and nothing was charged: retry with the same signature. `502` means Circle gave no clear answer: the payer must not sign a new payment. n8n's log has a warning with the payer and the nonce, so that you can settle it by hand.
+- A signature names no workflow. One that was never used pays whichever of your workflows it is sent to first, if that workflow asks the same price.
+- The node keeps no record of payments: Circle's is the record.
 
 ## Arc Send
 
@@ -61,7 +75,7 @@ CI runs these five steps on Node 20, 22, 24 and 26 for every push and pull reque
 
 `scripts/testnet/send.mjs` sends testnet payments for live runs. It keeps throwaway keys in `~/.jorvel-testnet/`, outside the repo.
 
-`src/core/`, and in `src/gateway/` the client, the signing and the withdrawal, must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
+`src/core/`, and in `src/gateway/` everything but the Pay-to-Run node and Arc Send's two operations, must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
 
 ## License
 
