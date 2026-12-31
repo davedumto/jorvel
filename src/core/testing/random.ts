@@ -16,12 +16,14 @@ export function seededRandom(seed: string) {
 	}
 
 	/** A whole number from 0 up to, but not including, the limit. */
-	const below = (limit: number) =>
-		bytes(4).reduce((total, byte) => total * 256 + byte, 0) % limit;
+	const below = (limit: number) => bytes(4).reduce((total, byte) => total * 256 + byte, 0) % limit;
 
 	/** A number of up to maxBytes bytes, with a random length, so small and huge values both come up. */
 	const uint = (maxBytes: number) =>
-		bytes(below(maxBytes + 1)).reduce((total, byte) => (total << BigInt(8)) | BigInt(byte), BigInt(0));
+		bytes(below(maxBytes + 1)).reduce(
+			(total, byte) => (total << BigInt(8)) | BigInt(byte),
+			BigInt(0),
+		);
 
 	const pick = <T>(choices: readonly T[]) => choices[below(choices.length)];
 

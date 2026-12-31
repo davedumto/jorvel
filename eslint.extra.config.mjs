@@ -21,5 +21,7 @@ export default [
 	...config,
 	{ ...nodeRules, files: ['src/gateway/**/*.node.ts'] },
 	onlyImports(['src/core/*.ts'], '^(?!\\./)'),
-	onlyImports(['src/core/testing/*.ts'], '^(?!\\./|\\.\\./(?!\\.\\.))'),
+	// The fake chain is for tests only: it decodes transactions with viem, so that the tests do not
+	// check the signer and the encoder against themselves.
+	onlyImports(['src/core/testing/*.ts'], '^(?!\\./|\\.\\./(?!\\.\\.)|viem$)'),
 ];

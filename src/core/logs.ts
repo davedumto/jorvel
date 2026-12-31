@@ -1,4 +1,5 @@
 /** Turns raw logs into payment records for one watched address. */
+import { sameAddress } from './address';
 import type { Amount, Decimals } from './money';
 import { amountFromUnits, compareAmounts, formatAmount, toSixDecimals } from './money';
 import type { Network } from './network';
@@ -45,10 +46,6 @@ function topicToAddress(topic: string): string {
 	return `0x${topic.slice(-40).toLowerCase()}`;
 }
 
-function sameAddress(a: string, b: string): boolean {
-	return a.toLowerCase() === b.toLowerCase();
-}
-
 function topicIs(log: RawLog, topic: string): boolean {
 	return log.topics[0]?.toLowerCase() === topic;
 }
@@ -63,25 +60,46 @@ function tokenOf(log: RawLog, network: Network): { token: TokenSymbol; decimals:
 	return null;
 }
 
-function toPayment(log: RawLog, context: DecodeContext): PaymentRecord | null {
-	const emitter = tokenOf(log, context.network);
+/** One movement of USDC or EURC, read from a Transfer log. Addresses are lowercase. */
+export interface TokenTransfer {
+	readonly token: TokenSymbol;
+	readonly amount: Amount;
+	readonly sender: string;
+	readonly recipient: string;
+}
+
+function toTransfer(log: RawLog, network: Network): TokenTransfer | null {
+	const emitter = tokenOf(log, network);
 	if (emitter === null || log.removed === true || !topicIs(log, EVENTS.transfer.topic)) return null;
 	// An ERC-20 Transfer has two indexed addresses and one data word.
 	if (log.topics.length !== 3 || !WORD.test(log.data)) return null;
+	return {
+		token: emitter.token,
+		amount: amountFromUnits(BigInt(log.data), emitter.decimals),
+		sender: topicToAddress(log.topics[1]),
+		recipient: topicToAddress(log.topics[2]),
+	};
+}
 
-	const sender = topicToAddress(log.topics[1]);
-	const recipient = topicToAddress(log.topics[2]);
+/** Every USDC and EURC movement in a transaction's logs, each once. */
+export function decodeTransfers(logs: readonly RawLog[], network: Network): TokenTransfer[] {
+	return logs.flatMap((log) => toTransfer(log, network) ?? []);
+}
+
+function toPayment(log: RawLog, context: DecodeContext): PaymentRecord | null {
+	const transfer = toTransfer(log, context.network);
+	if (transfer === null) return null;
+	const { token, amount: exact, sender, recipient } = transfer;
 	if (!sameAddress(recipient, context.watchedAddress)) return null;
 
-	const exact = amountFromUnits(BigInt(log.data), emitter.decimals);
-	const sixDecimals = emitter.decimals === 18 ? toSixDecimals(exact).sixDecimals : exact;
+	const sixDecimals = exact.decimals === 18 ? toSixDecimals(exact).sixDecimals : exact;
 	const transactionHash = log.transactionHash.toLowerCase();
 	const logIndex = Number(log.logIndex);
 
 	return {
 		paymentKey: `${transactionHash}:${logIndex}`,
 		kind: sender === ZERO_ADDRESS ? 'mint' : 'transfer',
-		token: emitter.token,
+		token,
 		amount: formatAmount(exact),
 		rawAmount: exact.units.toString(),
 		decimals: exact.decimals,

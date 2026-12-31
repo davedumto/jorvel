@@ -1,0 +1,478 @@
+/**
+ * Sends USDC and EURC from one wallet, one payment after another, and never the same one twice:
+ * within a run by signing once and rebroadcasting those bytes, and across runs by writing the hash
+ * of a payment reference on-chain as the memo ID and searching for it before signing.
+ *
+ * The rule after a payment has been broadcast is that nothing is thrown unless it is certain that
+ * no money moved. An error would let a retry pay again, so anything uncertain is "unknown".
+ */
+import { encodeBalanceOf, encodeIsBlacklisted, encodeMemoCall, encodeTransfer } from './abi';
+import { isZeroAddress, parseAddress, sameAddress } from './address';
+import { bytesToHex, utf8ToBytes } from './bytes';
+import { decodeTransfers } from './logs';
+import type { TokenSymbol } from './logs';
+import { addAmounts, amountFromUnits, compareAmounts, formatAmount, parseAmount } from './money';
+import type { Amount } from './money';
+import { EVENTS } from './network';
+import type { Network } from './network';
+import { keccak_256 } from './noble';
+import { attempt, readLogs, RpcResponseError } from './rpc';
+import type { RawLog, RpcClient, Sleep, TransactionReceipt } from './rpc';
+import { signTransaction } from './signer';
+import type { Account, SignedTransaction, TransactionRequest } from './signer';
+
+export const MAX_MEMO_BYTES = 1024;
+export const DEFAULT_LOOKBACK_HOURS = 24;
+/** Arc silently drops a transaction that offers less: https://docs.arc.io/arc/references/evm-differences */
+export const MIN_MAX_FEE_PER_GAS = BigInt(20_000_000_000);
+
+const RECEIPT_POLL_MS = 1000;
+const RECEIPT_POLLS = 30;
+const REBROADCAST_EVERY = 5;
+/** Time for a lagging RPC backend to show a receipt before the nonce is taken to be another's. */
+const REPLACED_RECHECK_MS = 2000;
+/** How often a payment is signed again because another transaction took its nonce. */
+const MAX_NONCES = 3;
+/** Blocks used to measure how fast blocks arrive, to turn the search window into a block range. */
+const BLOCK_SAMPLE = BigInt(10_000);
+const NO_MEMO_ID = `0x${'0'.repeat(64)}`;
+const ZERO = BigInt(0);
+const ONE = BigInt(1);
+
+export class SendError extends Error {
+	constructor(
+		message: string,
+		/** Set when a transaction is involved. */
+		readonly transactionHash?: string,
+	) {
+		super(message);
+		this.name = 'SendError';
+	}
+}
+
+/** A payment as someone typed it. */
+export interface TransferInput {
+	readonly token: unknown;
+	readonly recipient: unknown;
+	/** A decimal string. */
+	readonly amount: unknown;
+	readonly memo?: unknown;
+	readonly reference?: unknown;
+}
+
+/** A payment that passed the checks that need no network. */
+export interface Transfer {
+	readonly token: TokenSymbol;
+	/** With its checksum capitals. */
+	readonly recipient: string;
+	/** 6 decimals. */
+	readonly amount: Amount;
+	readonly memo: string;
+	readonly reference: string;
+}
+
+export type SendStatus = 'sent' | 'already sent' | 'unknown';
+
+export interface TransferResult {
+	readonly status: SendStatus;
+	readonly transactionHash: string;
+	/** Null while unknown. */
+	readonly blockNumber: number | null;
+	/** USDC, null while unknown. */
+	readonly fee: string | null;
+	readonly explorerLink: string;
+	readonly token: TokenSymbol;
+	readonly amount: string;
+	readonly recipient: string;
+}
+
+function optionalText(value: unknown, label: string): string {
+	if (value === undefined || value === null) return '';
+	if (typeof value !== 'string' && typeof value !== 'number') {
+		throw new SendError(`The ${label} must be text.`);
+	}
+	return String(value);
+}
+
+export function prepareTransfer(input: TransferInput): Transfer {
+	if (input.token !== 'USDC' && input.token !== 'EURC') {
+		throw new SendError(`Unknown token: "${String(input.token)}". Use USDC or EURC.`);
+	}
+	const recipient = parseAddress(input.recipient, 'recipient');
+	if (isZeroAddress(recipient)) {
+		throw new SendError('The recipient is the zero address, which Arc refuses.');
+	}
+	const amount = parseAmount(
+		typeof input.amount === 'string' ? input.amount.trim() : input.amount,
+		6,
+	);
+	if (amount.units === ZERO) throw new SendError('The amount must be more than 0.');
+	const memo = optionalText(input.memo, 'memo');
+	const memoBytes = utf8ToBytes(memo).length;
+	if (memoBytes > MAX_MEMO_BYTES) {
+		throw new SendError(`The memo is ${memoBytes} bytes long. The most is ${MAX_MEMO_BYTES}.`);
+	}
+	const reference = optionalText(input.reference, 'payment reference').trim();
+	return { token: input.token, recipient, amount, memo, reference };
+}
+
+/** What a payment reference looks like on-chain. */
+export function memoIdOf(reference: string): string {
+	return bytesToHex(keccak_256(utf8ToBytes(reference)));
+}
+
+export interface SendContext {
+	readonly client: RpcClient;
+	readonly account: Account;
+	readonly network: Network;
+	readonly sleep: Sleep;
+	/** How far back to look for a payment reference. */
+	readonly lookbackSeconds: number;
+}
+
+export interface SendRun {
+	/** Call for one payment at a time, and wait for it before the next. */
+	send(transfer: Transfer): Promise<TransferResult>;
+}
+
+/** What a broadcast or a wait found out. */
+type Broadcast =
+	| { kind: 'accepted' }
+	| { kind: 'unsure' }
+	| { kind: 'nonce-taken'; reason: string }
+	| { kind: 'refused'; reason: string };
+type Waited =
+	{ kind: 'mined'; receipt: TransactionReceipt } | { kind: 'replaced' } | { kind: 'timeout' };
+
+/**
+ * Searches the chain once for every reference in the run, then sends payments one by one. Each
+ * payment with a reference also reads the blocks since that search, just before it is signed.
+ */
+export async function startRun(
+	context: SendContext,
+	transfers: readonly Transfer[],
+): Promise<SendRun> {
+	const { client, account, network, sleep } = context;
+	const me = account.address;
+	const references = [...new Set(transfers.map((transfer) => transfer.reference).filter(Boolean))];
+	/** Memo IDs already on-chain from this wallet, and the block the search ran up to. */
+	const onChain = new Map<string, RawLog>();
+	let searchedTo = ZERO;
+	/** Results of this run, by memo ID. */
+	const inThisRun = new Map<string, TransferResult>();
+	let unconfirmed: string | undefined;
+	let nextNonce = ZERO;
+
+	async function searchMemos(memoIds: readonly string[], fromBlock: bigint, toBlock: bigint) {
+		const logs = await readLogs(
+			client,
+			{
+				fromBlock,
+				toBlock,
+				address: network.memo,
+				topics: [
+					EVENTS.memo.topic,
+					`0x${me.slice(2).toLowerCase().padStart(64, '0')}`,
+					null,
+					memoIds,
+				],
+			},
+			{ sleep },
+		);
+		// In block order, so the latest one is kept.
+		for (const log of logs) if (log.removed !== true) onChain.set(log.topics[3].toLowerCase(), log);
+	}
+
+	/** The first block of the search window. Block times are measured, not assumed. */
+	async function windowStart(latest: { number: bigint; timestamp: bigint }): Promise<bigint> {
+		const sampleAt = latest.number > BLOCK_SAMPLE ? latest.number - BLOCK_SAMPLE : ZERO;
+		const sample = await client.getBlock(sampleAt);
+		const blocks = latest.number - sample.number;
+		const seconds = latest.timestamp - sample.timestamp;
+		const lookback = BigInt(Math.ceil(context.lookbackSeconds));
+		const target = latest.timestamp - lookback;
+		// 5% more than the measured rate asks for. A young chain has no rate to measure.
+		const back =
+			seconds > ZERO ? (lookback * blocks * BigInt(105)) / (seconds * BigInt(100)) : blocks;
+		let from = latest.number > back ? latest.number - back : ZERO;
+		const step = back / BigInt(4) + ONE;
+		while (from > ZERO && (await client.getBlock(from)).timestamp > target) {
+			from = from > step ? from - step : ZERO;
+		}
+		return from;
+	}
+
+	if (references.length > 0) {
+		const latest = await client.getBlock();
+		await searchMemos(references.map(memoIdOf), await windowStart(latest), latest.number);
+		searchedTo = latest.number;
+	}
+
+	const explorerLink = (hash: string) => `${network.explorerUrl}/tx/${hash}`;
+	const feeOf = (receipt: TransactionReceipt) =>
+		formatAmount(amountFromUnits(receipt.gasUsed * receipt.gasPrice, 18));
+
+	/** Describes the payment that already carries a reference. It signs nothing. */
+	async function earlierTransfer(log: RawLog): Promise<TransferResult> {
+		const hash = log.transactionHash.toLowerCase();
+		let receipt = await client.getTransactionReceipt(hash);
+		for (let retry = 0; receipt === null && retry < 3; retry += 1) {
+			await sleep(RECEIPT_POLL_MS);
+			receipt = await client.getTransactionReceipt(hash);
+		}
+		if (receipt === null) {
+			throw new SendError(
+				`This payment reference is already on-chain in ${hash}, but that transaction could not be read. Nothing was sent.`,
+				hash,
+			);
+		}
+		const [moved] = decodeTransfers(receipt.logs, network).filter((transfer) =>
+			sameAddress(transfer.sender, me),
+		);
+		if (moved === undefined) {
+			throw new SendError(
+				`A transaction from this wallet already carries this payment reference but moved no USDC or EURC: ${hash}. Nothing was sent.`,
+				hash,
+			);
+		}
+		return {
+			status: 'already sent',
+			transactionHash: hash,
+			blockNumber: Number(receipt.blockNumber),
+			fee: feeOf(receipt),
+			explorerLink: explorerLink(hash),
+			token: moved.token,
+			amount: formatAmount(moved.amount),
+			recipient: parseAddress(moved.recipient),
+		};
+	}
+
+	async function refuseBlockedRecipient(transfer: Transfer, token: string): Promise<void> {
+		// Circle's token contracts on Arc report their blocklist through isBlacklisted(address).
+		const answer = await client.call(token, encodeIsBlacklisted(transfer.recipient));
+		if (answer.length !== 66) {
+			throw new SendError(`Could not read the ${transfer.token} blocklist. Nothing was sent.`);
+		}
+		if (BigInt(answer) !== ZERO) {
+			throw new SendError(
+				`${transfer.recipient} is on the ${transfer.token} blocklist, so Arc would refuse the transfer. Nothing was sent.`,
+			);
+		}
+	}
+
+	/** Refuses unless the wallet covers the amount and the most the fee can be. */
+	async function checkBalances(transfer: Transfer, token: string, maxFee: bigint): Promise<void> {
+		const native = amountFromUnits(await client.getBalance(me), 18);
+		const fee = amountFromUnits(maxFee, 18);
+		const feeText = maxFee === ZERO ? '' : ` plus up to ${formatAmount(fee)} USDC for the fee`;
+		const needs = `this payment needs ${formatAmount(transfer.amount)} ${transfer.token}`;
+		const short = (held: Amount, symbol: string, what: string) =>
+			new SendError(
+				`Not enough ${symbol}: the wallet holds ${formatAmount(held)}, and ${what}. Nothing was sent.`,
+			);
+
+		if (transfer.token === 'USDC') {
+			if (compareAmounts(native, addAmounts(transfer.amount, fee)) < 0) {
+				throw short(native, 'USDC', `${needs}${feeText}`);
+			}
+			return;
+		}
+		const held = amountFromUnits(BigInt(await client.call(token, encodeBalanceOf(me))), 6);
+		if (compareAmounts(held, transfer.amount) < 0) throw short(held, 'EURC', needs);
+		if (compareAmounts(native, fee) < 0) {
+			throw short(native, 'USDC', `the fee can be up to ${formatAmount(fee)} USDC`);
+		}
+	}
+
+	/** Checks the balance, asks for the gas and the price, and returns all but the nonce. */
+	async function build(transfer: Transfer): Promise<Omit<TransactionRequest, 'nonce'>> {
+		const token = transfer.token === 'USDC' ? network.usdc : network.eurc;
+		await refuseBlockedRecipient(transfer, token);
+		// Without the fee first: a short balance would otherwise fail as a reverted estimate.
+		await checkBalances(transfer, token, ZERO);
+
+		const moveTokens = encodeTransfer(transfer.recipient, transfer.amount.units);
+		const usesMemo = transfer.memo !== '' || transfer.reference !== '';
+		const to = usesMemo ? network.memo : token;
+		const data = usesMemo
+			? encodeMemoCall({
+					target: token,
+					data: moveTokens,
+					memoId: transfer.reference === '' ? NO_MEMO_ID : memoIdOf(transfer.reference),
+					memo: utf8ToBytes(transfer.memo),
+				})
+			: moveTokens;
+
+		const estimate = await client.estimateGas({ from: me, to, data });
+		const gas = (estimate * BigInt(125)) / BigInt(100);
+		const doubled = (await client.gasPrice()) * BigInt(2);
+		const maxFeePerGas = doubled > MIN_MAX_FEE_PER_GAS ? doubled : MIN_MAX_FEE_PER_GAS;
+		const priority = await client.maxPriorityFeePerGas();
+		await checkBalances(transfer, token, gas * maxFeePerGas);
+
+		return {
+			chainId: network.chainId,
+			maxPriorityFeePerGas: priority < maxFeePerGas ? priority : maxFeePerGas,
+			maxFeePerGas,
+			gas,
+			to,
+			value: ZERO,
+			data,
+		};
+	}
+
+	async function broadcast(signed: SignedTransaction): Promise<Broadcast> {
+		const sent = await attempt(() => client.sendRawTransaction(signed.raw));
+		if (sent.ok) return { kind: 'accepted' };
+		// A timeout or a broken connection: the transaction may or may not have arrived.
+		if (!(sent.error instanceof RpcResponseError)) return { kind: 'unsure' };
+		const { reason } = sent.error;
+		if (/already known|known transaction/i.test(reason)) return { kind: 'accepted' };
+		if (/nonce too low|replacement transaction underpriced|nonce already/i.test(reason)) {
+			return { kind: 'nonce-taken', reason };
+		}
+		return { kind: 'refused', reason };
+	}
+
+	/** The receipt, or null when there is none yet or it cannot be read now. */
+	async function receiptOf(hash: string): Promise<TransactionReceipt | null> {
+		const read = await attempt(() => client.getTransactionReceipt(hash));
+		return read.ok ? read.value : null;
+	}
+
+	/** Whether the node knows the transaction. True when it cannot say, to stay on the safe side. */
+	async function mayBeKnown(hash: string): Promise<boolean> {
+		const receipt = await attempt(() => client.getTransactionReceipt(hash));
+		const transaction = await attempt(() => client.getTransaction(hash));
+		return !receipt.ok || !transaction.ok || receipt.value !== null || transaction.value !== null;
+	}
+
+	async function waitFor(
+		signed: SignedTransaction,
+		nonce: bigint,
+		rebroadcast: boolean,
+	): Promise<Waited> {
+		let lostSightings = 0;
+		for (let poll = 1; poll <= RECEIPT_POLLS; poll += 1) {
+			const receipt = await receiptOf(signed.hash);
+			if (receipt !== null) return { kind: 'mined', receipt };
+			const count = await attempt(() => client.getTransactionCount(me));
+			if (count.ok && count.value > nonce) {
+				// Some transaction used the nonce. Make sure, twice, that it was not this one.
+				await sleep(REPLACED_RECHECK_MS);
+				const late = await receiptOf(signed.hash);
+				if (late !== null) return { kind: 'mined', receipt: late };
+				const own = await attempt(() => client.getTransaction(signed.hash));
+				if (own.ok && (own.value === null || own.value.blockNumber === null)) {
+					lostSightings += 1;
+					if (lostSightings === 2) return { kind: 'replaced' };
+					continue;
+				}
+			}
+			// The same bytes: the network takes them once. A refusal now changes nothing.
+			if (rebroadcast && poll % REBROADCAST_EVERY === 0) await broadcast(signed);
+			await sleep(RECEIPT_POLL_MS);
+		}
+		return { kind: 'timeout' };
+	}
+
+	async function send(transfer: Transfer): Promise<TransferResult> {
+		const memoId = transfer.reference === '' ? undefined : memoIdOf(transfer.reference);
+		if (memoId !== undefined) {
+			const earlier = inThisRun.get(memoId);
+			if (earlier !== undefined) {
+				// An unconfirmed payment stays unknown: it cannot be called sent.
+				const status = earlier.status === 'unknown' ? earlier.status : 'already sent';
+				return { ...earlier, status };
+			}
+			const log = onChain.get(memoId);
+			if (log !== undefined) return earlierTransfer(log);
+		}
+		if (unconfirmed !== undefined) {
+			throw new SendError(
+				`Not sent: the earlier payment ${unconfirmed} is not confirmed yet, and payments go one at a time. Check it, then run again.`,
+				unconfirmed,
+			);
+		}
+
+		for (let attemptNumber = 1; attemptNumber <= MAX_NONCES; attemptNumber += 1) {
+			const request = await build(transfer);
+			const count = await client.getTransactionCount(me);
+			const nonce = count > nextNonce ? count : nextNonce;
+
+			// An earlier payment with this reference may have reached a block since the run's search.
+			// The order matters. Read after the count, a payment that used a lower nonce is found
+			// here; one that is still waiting holds this nonce, so only one of the two can happen.
+			if (memoId !== undefined) {
+				const latest = await client.getBlock();
+				await searchMemos([memoId], searchedTo, latest.number);
+				const log = onChain.get(memoId);
+				if (log !== undefined) return earlierTransfer(log);
+			}
+
+			const signed = signTransaction({ ...request, nonce }, account);
+
+			const first = await broadcast(signed);
+			if (first.kind === 'refused' && !(await mayBeKnown(signed.hash))) {
+				throw new SendError(`The network refused the payment: ${first.reason}. Nothing was sent.`);
+			}
+			const waited = await waitFor(
+				signed,
+				nonce,
+				first.kind === 'accepted' || first.kind === 'unsure',
+			);
+
+			if (waited.kind === 'mined') {
+				const { receipt } = waited;
+				nextNonce = nonce + ONE;
+				if (!receipt.succeeded) {
+					throw new SendError(
+						`The transaction reverted, so no ${transfer.token} moved, but its fee of ${feeOf(receipt)} USDC was charged: ${signed.hash}`,
+						signed.hash,
+					);
+				}
+				return record(memoId, transfer, signed.hash, 'sent', receipt);
+			}
+
+			if (waited.kind === 'timeout') {
+				if (first.kind === 'nonce-taken' && !(await mayBeKnown(signed.hash))) {
+					throw new SendError(
+						'Another transaction from this wallet is still waiting for a block, so this payment was not sent. Try again later.',
+					);
+				}
+				unconfirmed = signed.hash;
+				return record(memoId, transfer, signed.hash, 'unknown');
+			}
+
+			// Another transaction took the nonce, so this one can never be in a block. Sign again,
+			// after the checks above.
+			nextNonce = nonce + ONE;
+		}
+		throw new SendError(
+			`Other transactions from this wallet took the nonce ${MAX_NONCES} times, so this payment was not sent. Send from a wallet that nothing else is using.`,
+		);
+	}
+
+	function record(
+		memoId: string | undefined,
+		transfer: Transfer,
+		hash: string,
+		status: SendStatus,
+		receipt?: TransactionReceipt,
+	): TransferResult {
+		const result: TransferResult = {
+			status,
+			transactionHash: hash,
+			blockNumber: receipt === undefined ? null : Number(receipt.blockNumber),
+			fee: receipt === undefined ? null : feeOf(receipt),
+			explorerLink: explorerLink(hash),
+			token: transfer.token,
+			amount: formatAmount(transfer.amount),
+			recipient: transfer.recipient,
+		};
+		if (memoId !== undefined) inThisRun.set(memoId, result);
+		return result;
+	}
+
+	return { send };
+}

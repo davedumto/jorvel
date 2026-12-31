@@ -108,7 +108,10 @@ describe('signing transactions, checked against viem and ethers', () => {
 			const parsed = Transaction.from(ours.raw);
 			expect([count, ours.hash]).toEqual([count, parsed.hash]);
 			const signature = parsed.signature;
-			if (signature !== null && (signature.r.startsWith('0x00') || signature.s.startsWith('0x00'))) {
+			if (
+				signature !== null &&
+				(signature.r.startsWith('0x00') || signature.s.startsWith('0x00'))
+			) {
 				shortNumbers += 1;
 			}
 		}
@@ -127,7 +130,11 @@ describe('signing transactions, checked against viem and ethers', () => {
 	it.each([
 		['another chain', { chainId: 1 }, 'not an Arc network'],
 		['no recipient', { to: '' }, 'no recipient'],
-		['a priority fee above the maximum', { maxPriorityFeePerGas: BigInt(10) ** BigInt(20) }, 'priority fee'],
+		[
+			'a priority fee above the maximum',
+			{ maxPriorityFeePerGas: BigInt(10) ** BigInt(20) },
+			'priority fee',
+		],
 		['a negative value', { value: BigInt(-1) }, 'negative'],
 		['data that is not hex', { data: 'hello' }, 'hex'],
 	])('refuses %s', (_name, change, message) => {
