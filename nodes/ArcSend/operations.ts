@@ -12,8 +12,13 @@ import { parseAddress } from '../../src/core/address';
 import { getBalances, getTransactionReport } from '../../src/core/reads';
 import { attempt, createRpcClient } from '../../src/core/rpc';
 import type { Attempt, RpcClient } from '../../src/core/rpc';
-import { DEFAULT_LOOKBACK_HOURS, prepareTransfer, startRun } from '../../src/core/send';
-import type { Transfer } from '../../src/core/send';
+import {
+	DEFAULT_LOOKBACK_HOURS,
+	NotTriedError,
+	prepareTransfer,
+	startRun,
+} from '../../src/core/send';
+import type { SendError, Transfer, TransferResult } from '../../src/core/send';
 import { accountFromKey } from '../../src/core/signer';
 import { arcConnection, chainProblem, rpcTransport } from '../shared/arcConnection';
 import type { ArcConnection } from '../shared/arcConnection';
@@ -98,22 +103,34 @@ async function send(
 		});
 	}
 
-	const paid: string[] = [];
+	// What became of each item, for the error that stops a run.
+	const outcomes = prepared.map(() => 'not tried');
+	const told = (result: TransferResult) =>
+		`${result.status}, ${result.amount} ${result.token} to ${result.recipient} (${result.transactionHash})`;
 	return forEachItem(
 		context,
 		async (itemIndex): Promise<IDataObject> => {
 			const transfer = prepared[itemIndex];
-			if (!transfer.ok) throw transfer.error;
-			const result = await started.value.send(transfer.value);
-			paid.push(
-				`${result.amount} ${result.token} to ${result.recipient} (${result.status}, ${result.transactionHash})`,
-			);
-			return { ...result };
+			const sent = await attempt(async () => {
+				if (!transfer.ok) throw transfer.error;
+				return started.value.send(transfer.value);
+			});
+			if (sent.ok) {
+				outcomes[itemIndex] = told(sent.value);
+				return { ...sent.value };
+			}
+			const error = sent.error as SendError;
+			if (!(error instanceof NotTriedError)) {
+				const { transactionHash } = error;
+				outcomes[itemIndex] =
+					transactionHash === undefined ? 'failed' : `failed (${transactionHash})`;
+			}
+			throw error;
 		},
 		() =>
-			paid.length === 0
+			outcomes.length === 1
 				? undefined
-				: `Already handled in this run: ${paid.join('; ')}. Running again sends again any of these that has no payment reference.`,
+				: `${outcomes.map((outcome, index) => `Item ${index + 1}: ${outcome}`).join('; ')}. Running again sends again any sent item that has no payment reference.`,
 	);
 }
 

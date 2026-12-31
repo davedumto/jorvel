@@ -33,6 +33,7 @@ function setup(operation: string, options: Setup = {}) {
 	chain.fund(ME, { usdc: BigInt(100_000_000), eurc: BigInt(50_000_000) });
 	const gateway = new FakeGateway();
 	gateway.balances.set(ME, BigInt(10_000_000));
+	gateway.onTaken = (hash, owner) => chain.mintWithdrawal(hash, owner, MINT_HASH);
 	const items = options.items ?? [{}];
 	const urls: string[] = [];
 
@@ -149,16 +150,60 @@ describe('send', () => {
 		expect(chain.payments()).toHaveLength(1);
 	});
 
-	it('says what was already paid when a later item fails', async () => {
-		const items = [payment(), payment({ amount: '1000' })];
+	it('lists what became of each item when a later one fails', async () => {
+		const items = [payment(), payment({ amount: '1000' }), payment()];
 		const { chain, execute } = setup('send', { items });
 
 		const error = await execute().catch((thrown: NodeOperationError) => thrown);
 
 		expect(error).toBeInstanceOf(NodeOperationError);
 		expect((error as NodeOperationError).description).toBe(
-			`Already handled in this run: 5 USDC to ${RECIPIENT} (sent, ${chain.payments()[0].hash}). Running again sends again any of these that has no payment reference.`,
+			`Item 1: sent, 5 USDC to ${RECIPIENT} (${chain.payments()[0].hash}); Item 2: failed; Item 3: not tried. Running again sends again any sent item that has no payment reference.`,
 		);
+	});
+
+	it('gives the hash of a payment that reverted in the list', async () => {
+		const { chain, execute } = setup('send', { items: [payment(), payment()] });
+		chain.sends.push('mine', 'revert');
+
+		const error = await execute().catch((thrown: NodeOperationError) => thrown);
+
+		expect((error as NodeOperationError).description).toMatch(
+			/Item 1: sent, .*; Item 2: failed \(0x[0-9a-f]{64}\)\. /,
+		);
+	});
+
+	describe('the failure table: batches', () => {
+		const three = [payment(), payment({ recipient: OTHER }), payment()];
+
+		it('A payment in a batch is not confirmed', async () => {
+			const { chain, execute } = setup('send', { items: three });
+			chain.sends.push('mine', 'hold');
+
+			const error = await execute().catch((thrown: NodeOperationError) => thrown);
+
+			const description = (error as NodeOperationError).description as string;
+			const hashes = description.match(/0x[0-9a-f]{64}/g) as string[];
+			expect((error as NodeOperationError).message).toContain('Not sent');
+			expect(description).toBe(
+				`Item 1: sent, 5 USDC to ${RECIPIENT} (${hashes[0]}); Item 2: unknown, 5 USDC to ${OTHER} (${hashes[1]}); Item 3: not tried. Running again sends again any sent item that has no payment reference.`,
+			);
+			// Nothing was signed for the third.
+			expect(
+				chain.broadcasts.filter((raw, at) => chain.broadcasts.indexOf(raw) === at),
+			).toHaveLength(2);
+		});
+
+		it('A payment in a batch is not confirmed: told to carry on, it still sends no more', async () => {
+			const { chain, execute } = setup('send', { items: three, continueOnFail: true });
+			chain.sends.push('mine', 'hold');
+
+			const output = await execute();
+
+			expect(output.map((item) => item.json.status)).toEqual(['sent', 'unknown', undefined]);
+			expect(output[2].json.error).toContain('Not sent');
+			expect(chain.payments()).toHaveLength(1);
+		});
 	});
 
 	it('fails plainly when the first item cannot be paid', async () => {
@@ -309,6 +354,38 @@ describe('withdraw from Gateway', () => {
 		expect(gateway.requests).toHaveLength(0);
 	});
 
+	it('takes the maximum fee and the reference from the additional fields', async () => {
+		const withdrawFields = { maxFee: '0.05', reference: 'payout-1' };
+		const first = setup('withdrawFromGateway', {
+			items: [{ withdrawAmount: '1', withdrawFields }],
+		});
+		await first.execute();
+
+		const [again] = await first.execute();
+
+		expect(again.json).toMatchObject({ status: 'already withdrawn', transactionHash: MINT_HASH });
+		expect([...first.gateway.taken.values()].map((intent) => intent.maxFee)).toEqual(['50000']);
+	});
+
+	it('refuses a quote above the maximum fee, and shows it', async () => {
+		const items2 = [{ withdrawAmount: '1', withdrawFields: { maxFee: '0.01' } }];
+		const { execute } = setup('withdrawFromGateway', { items: items2 });
+
+		await expect(execute()).rejects.toThrow('Circle quotes a fee of 0.025193 USDC');
+	});
+
+	it('gives the mint of an earlier withdrawal when a later item fails', async () => {
+		const withdrawFields = { reference: 'payout-1' };
+		const one = { withdrawAmount: '1', withdrawFields };
+		const { execute } = setup('withdrawFromGateway', {
+			items: [one, one, { withdrawAmount: '100' }],
+		});
+
+		await expect(execute()).rejects.toMatchObject({
+			description: `Already withdrawn in this run: 1 USDC (sent, transfer-1), 1 USDC (already withdrawn, ${MINT_HASH}).`,
+		});
+	});
+
 	it('names a withdrawal that may have happened when a later item fails', async () => {
 		const { gateway, execute } = setup('withdrawFromGateway', {
 			items: [...items, { withdrawAmount: '100' }],
@@ -316,7 +393,7 @@ describe('withdraw from Gateway', () => {
 		gateway.transfers.push('lost', 'lost');
 
 		await expect(execute()).rejects.toMatchObject({
-			description: 'Already withdrawn in this run: 1 USDC (unknown, transfer none).',
+			description: 'Already withdrawn in this run: 1 USDC (unknown, none).',
 		});
 	});
 
@@ -335,7 +412,7 @@ describe('withdraw from Gateway', () => {
 		});
 
 		await expect(execute()).rejects.toMatchObject({
-			description: 'Already withdrawn in this run: 1 USDC (sent, transfer transfer-1).',
+			description: 'Already withdrawn in this run: 1 USDC (sent, transfer-1).',
 		});
 	});
 });

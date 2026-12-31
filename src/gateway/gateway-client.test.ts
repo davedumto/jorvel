@@ -158,3 +158,31 @@ describe('the Gateway client', () => {
 		await expect(calls[operation]()).rejects.toThrow(GatewayError);
 	});
 });
+
+describe('asking about a transfer spec', () => {
+	const HASH = `0x${'ab'.repeat(32)}`;
+
+	it('is true when Gateway returns it', async () => {
+		const { gateway, requests } = ok({ version: 1 });
+
+		await expect(gateway.knowsTransferSpec(HASH)).resolves.toBe(true);
+		expect(requests).toEqual([
+			{ method: 'GET', url: `${URL_BASE}/v1/transferSpec/${HASH}`, body: undefined },
+		]);
+	});
+
+	it('is false on 404', async () => {
+		const { gateway } = client({ status: 404, body: { message: 'not found' } });
+		await expect(gateway.knowsTransferSpec(HASH)).resolves.toBe(false);
+	});
+
+	it.each([
+		['a refusal', { status: 400, body: { message: 'Invalid hash' } }, 'HTTP 400: Invalid hash'],
+		['a server error', { status: 503, body: undefined }, 'HTTP 503'],
+		['an answer that is not a spec', { status: 200, body: 'ok' }, 'no transfer spec'],
+		['no answer', new Error('timeout'), 'did not answer: timeout'],
+	])('fails on %s', async (_name, answer, message) => {
+		const { gateway } = client(answer);
+		await expect(gateway.knowsTransferSpec(HASH)).rejects.toThrow(message);
+	});
+});

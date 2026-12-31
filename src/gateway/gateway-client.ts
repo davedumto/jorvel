@@ -28,6 +28,8 @@ export class GatewayError extends Error {
 		message: string,
 		/** True when Gateway certainly did not act on the request: it answered with a 4xx. */
 		readonly refused: boolean = false,
+		/** The HTTP status, when Gateway answered. */
+		readonly status?: number,
 	) {
 		super(message);
 		this.name = 'GatewayError';
@@ -59,6 +61,8 @@ export interface GatewayClient {
 	/** Returns the transfer ID. */
 	transfer(intent: BurnIntent, signature: string): Promise<string>;
 	transferState(transferId: string): Promise<TransferState>;
+	/** Whether Gateway has taken a transfer with this spec hash, minted or not. */
+	knowsTransferSpec(transferSpecHash: string): Promise<boolean>;
 }
 
 const STATES = ['pending', 'confirmed', 'finalized', 'failed', 'expired'] as const;
@@ -115,12 +119,23 @@ export function createGatewayClient(baseUrl: string, transport: HttpTransport): 
 			throw new GatewayError(
 				`Gateway answered HTTP ${status}${typeof message === 'string' ? `: ${message}` : ''}`,
 				status >= 400 && status < 500,
+				status,
 			);
 		}
 		return answer;
 	}
 
 	return {
+		async knowsTransferSpec(transferSpecHash) {
+			const found = await attempt(() => request('GET', `/v1/transferSpec/${transferSpecHash}`));
+			if (found.ok) {
+				object(found.value, 'transfer spec');
+				return true;
+			}
+			if ((found.error as GatewayError).status === 404) return false;
+			throw found.error;
+		},
+
 		async balance(depositor, domain) {
 			const answer = object(
 				await request('POST', '/v1/balances', {

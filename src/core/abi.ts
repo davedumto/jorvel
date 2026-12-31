@@ -1,5 +1,5 @@
 /**
- * The few contract calls Arc Send makes, encoded by the ABI rules:
+ * The few contract calls the package makes, encoded by the ABI rules:
  * https://docs.soliditylang.org/en/latest/abi-spec.html
  */
 import { bytesToHex, concatBytes, hexToBytes, toWord, uintWord, utf8ToBytes } from './bytes';
@@ -42,6 +42,11 @@ export function encodeBalanceOf(owner: string): string {
 /** Circle's token contracts: true when the address may neither send nor receive the token. */
 export function encodeIsBlacklisted(address: string): string {
 	return call('isBlacklisted(address)', addressWord(address));
+}
+
+/** Circle's Gateway Minter: true once the withdrawal with this spec hash has been minted. */
+export function encodeIsTransferSpecHashUsed(transferSpecHash: string): string {
+	return call('isTransferSpecHashUsed(bytes32)', bytes32Word(transferSpecHash));
 }
 
 /**
