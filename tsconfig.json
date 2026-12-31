@@ -23,5 +23,5 @@
 		"outDir": "./dist/"
 	},
 	"include": ["credentials/**/*", "nodes/**/*", "nodes/**/*.json", "src/**/*", "package.json"],
-	"exclude": ["**/*.test.ts", "src/core/testing/**", "nodes/**/testing/**"]
+	"exclude": ["**/*.test.ts", "src/**/testing/**", "nodes/**/testing/**"]
 }

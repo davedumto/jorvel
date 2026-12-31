@@ -115,6 +115,101 @@ describe('typed calls', () => {
 	});
 });
 
+describe('the calls used to send', () => {
+	const HASH = `0x${'ab'.repeat(32)}`;
+	const RECEIPT = {
+		transactionHash: HASH,
+		from: address,
+		status: '0x1',
+		blockNumber: '0x10',
+		gasUsed: '0x5208',
+		effectiveGasPrice: '0x5',
+		logs: [log(16)],
+	};
+	const result = (value: unknown) =>
+		answering((request) => ({
+			status: 200,
+			body: { jsonrpc: '2.0', id: request.id, result: value },
+		}));
+
+	it('asks for what it needs, with the address and the latest block', async () => {
+		const requests: JsonRpcRequest[] = [];
+		const client = answering((request) => {
+			requests.push(request);
+			return { status: 200, body: { jsonrpc: '2.0', id: request.id, result: '0x7' } };
+		});
+		const call = { from: address, to: address, data: '0x' };
+
+		await expect(client.getBalance(address)).resolves.toBe(n(7));
+		await expect(client.getTransactionCount(address)).resolves.toBe(n(7));
+		await expect(client.gasPrice()).resolves.toBe(n(7));
+		await expect(client.maxPriorityFeePerGas()).resolves.toBe(n(7));
+		await expect(client.estimateGas(call)).resolves.toBe(n(7));
+		expect(requests.map((r) => [r.method, r.params])).toEqual([
+			['eth_getBalance', [address, 'latest']],
+			['eth_getTransactionCount', [address, 'latest']],
+			['eth_gasPrice', []],
+			['eth_maxPriorityFeePerGas', []],
+			['eth_estimateGas', [call]],
+		]);
+	});
+
+	it('reads a receipt, a transaction and a block', async () => {
+		await expect(result(RECEIPT).getTransactionReceipt(HASH)).resolves.toMatchObject({
+			succeeded: true,
+			blockNumber: n(16),
+			gasUsed: n(21000),
+			gasPrice: n(5),
+		});
+		await expect(
+			result({ ...RECEIPT, status: '0x0' }).getTransactionReceipt(HASH),
+		).resolves.toMatchObject({ succeeded: false });
+		await expect(result(null).getTransactionReceipt(HASH)).resolves.toBeNull();
+
+		const transaction = { hash: HASH, from: address, blockNumber: null };
+		await expect(result(transaction).getTransaction(HASH)).resolves.toEqual(transaction);
+		await expect(
+			result({ ...transaction, blockNumber: '0x2' }).getTransaction(HASH),
+		).resolves.toMatchObject({ blockNumber: n(2) });
+		await expect(result(null).getTransaction(HASH)).resolves.toBeNull();
+
+		await expect(result({ number: '0x9', timestamp: '0xa' }).getBlock(n(9))).resolves.toEqual({
+			number: n(9),
+			timestamp: n(10),
+		});
+	});
+
+	it.each([
+		['a receipt that is not an object', 'getTransactionReceipt', 'x'],
+		['a receipt without logs', 'getTransactionReceipt', { ...RECEIPT, logs: null }],
+		['a receipt with a bad hash', 'getTransactionReceipt', { ...RECEIPT, transactionHash: '0x1' }],
+		['a receipt with a bad sender', 'getTransactionReceipt', { ...RECEIPT, from: 7 }],
+		['a transaction that is a list', 'getTransaction', []],
+		['a block that is missing', 'getBlock', null],
+		['call data that is not hex', 'call', 'zz'],
+		['a transaction hash that is short', 'sendRawTransaction', '0x12'],
+	] as const)('refuses %s', async (_name, method, value) => {
+		const client = result(value) as unknown as Record<string, (input: string) => Promise<unknown>>;
+		await expect(client[method](HASH)).rejects.toThrow(RpcMalformedError);
+	});
+
+	it('keeps the node’s own words for an error', async () => {
+		const client = answering((request) => ({
+			status: 200,
+			body: {
+				jsonrpc: '2.0',
+				id: request.id,
+				error: { code: -32000, message: 'Blocked address' },
+			},
+		}));
+
+		await expect(client.sendRawTransaction('0x02')).rejects.toMatchObject({
+			reason: 'Blocked address',
+			code: -32000,
+		});
+	});
+});
+
 describe('retries', () => {
 	it('retries -32014 after a short wait', async () => {
 		const { client, chain } = setup();

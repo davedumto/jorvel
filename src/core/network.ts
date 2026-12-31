@@ -17,6 +17,8 @@ export interface Network {
 	readonly eurc: string;
 	readonly memo: string;
 	readonly gatewayWallet: string;
+	/** https://developers.circle.com/gateway/references/contract-addresses */
+	readonly gatewayMinter: string;
 	readonly gatewayApiUrl: string;
 	readonly cctpDomain: number;
 }
@@ -32,6 +34,7 @@ export const NETWORKS: Readonly<Record<NetworkName, Network>> = {
 		eurc: '0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1',
 		memo: '0x5294E9927c3306DcBaDb03fe70b92e01cCede505',
 		gatewayWallet: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE',
+		gatewayMinter: '0x2222222d7164433c4C09B0b0D809a9b52C04C205',
 		gatewayApiUrl: 'https://gateway-api.circle.com',
 		cctpDomain: 26,
 	},
@@ -45,6 +48,7 @@ export const NETWORKS: Readonly<Record<NetworkName, Network>> = {
 		eurc: '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a',
 		memo: '0x5294E9927c3306DcBaDb03fe70b92e01cCede505',
 		gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9',
+		gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B',
 		gatewayApiUrl: 'https://gateway-api-testnet.circle.com',
 		cctpDomain: 26,
 	},

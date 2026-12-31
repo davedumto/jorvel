@@ -1,4 +1,4 @@
-/** Turns the Arc account credential into the endpoints to use, and n8n's request helper into a transport. */
+/** Turns the Arc account credential into the endpoints to use, and n8n's request helper into transports. */
 import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 
 import { NETWORKS } from '../../src/core/network';
@@ -42,6 +42,13 @@ export function arcConnection(credential: IDataObject): ArcConnection {
 	};
 }
 
+/** Why the RPC endpoint cannot be used for the chosen network, or undefined when it can. */
+export function chainProblem(chainId: bigint, connection: ArcConnection): string | undefined {
+	const { networkName, network } = connection;
+	if (chainId === BigInt(network.chainId)) return undefined;
+	return `The RPC endpoint is on chain ${chainId}, not Arc ${networkName} (${network.chainId}).`;
+}
+
 export const REQUEST_TIMEOUT_MS = 15_000;
 
 function isTimeout(error: unknown): boolean {
@@ -51,16 +58,14 @@ function isTimeout(error: unknown): boolean {
 	);
 }
 
-export function rpcTransport(
-	httpRequest: (options: IHttpRequestOptions) => Promise<unknown>,
-	url: string,
-): RpcTransport {
-	return async (request) => {
+/** n8n's request helper, resolving on every HTTP status. A timeout is an RpcTimeoutError. */
+export function httpTransport(httpRequest: (options: IHttpRequestOptions) => Promise<unknown>) {
+	return async (request: { method: 'GET' | 'POST'; url: string; body?: unknown }) => {
 		const sent = await attempt(() =>
 			httpRequest({
-				method: 'POST',
-				url,
-				body: request as unknown as IDataObject,
+				method: request.method,
+				url: request.url,
+				body: request.body as IDataObject | undefined,
 				json: true,
 				timeout: REQUEST_TIMEOUT_MS,
 				returnFullResponse: true,
@@ -74,4 +79,12 @@ export function rpcTransport(
 		const { statusCode, body } = sent.value as { statusCode: number; body: unknown };
 		return { status: statusCode, body };
 	};
+}
+
+export function rpcTransport(
+	httpRequest: (options: IHttpRequestOptions) => Promise<unknown>,
+	url: string,
+): RpcTransport {
+	const send = httpTransport(httpRequest);
+	return (request) => send({ method: 'POST', url, body: request });
 }

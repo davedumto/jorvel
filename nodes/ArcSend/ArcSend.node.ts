@@ -1,4 +1,4 @@
-import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { NodeConnectionTypes } from 'n8n-workflow';
 import type {
 	IExecuteFunctions,
 	INodeExecutionData,
@@ -6,9 +6,13 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 
-// Loaded here for now, so that n8n loads the bundle with the node.
-import '../../src/core/noble';
-import { GET_GATEWAY_BALANCE, WITHDRAW_FROM_GATEWAY } from '../../src/gateway/send-operations';
+import {
+	GET_GATEWAY_BALANCE,
+	gatewayProperties,
+	runGatewayOperation,
+	WITHDRAW_FROM_GATEWAY,
+} from '../../src/gateway/send-operations';
+import { runArcOperation } from './operations';
 
 export class ArcSend implements INodeType {
 	description: INodeTypeDescription = {
@@ -33,12 +37,6 @@ export class ArcSend implements INodeType {
 		credentials: [{ name: 'arcAccountApi', required: true }],
 		properties: [
 			{
-				displayName: 'This node is not built yet, so running it fails without sending anything',
-				name: 'notBuiltNotice',
-				type: 'notice',
-				default: '',
-			},
-			{
 				displayName: 'Operation',
 				name: 'operation',
 				type: 'options',
@@ -61,11 +59,112 @@ export class ArcSend implements INodeType {
 				],
 				default: 'send',
 			},
+			{
+				displayName: 'Recipient',
+				name: 'recipient',
+				type: 'string',
+				required: true,
+				default: '',
+				placeholder: '0x0000000000000000000000000000000000000000',
+				description: 'The Arc address to pay',
+				displayOptions: { show: { operation: ['send'] } },
+			},
+			{
+				displayName: 'Token',
+				name: 'token',
+				type: 'options',
+				options: [
+					{ name: 'EURC', value: 'EURC' },
+					{ name: 'USDC', value: 'USDC' },
+				],
+				required: true,
+				default: 'USDC',
+				displayOptions: { show: { operation: ['send'] } },
+			},
+			{
+				displayName: 'Amount',
+				name: 'amount',
+				type: 'string',
+				required: true,
+				default: '',
+				placeholder: '5.00',
+				description: 'As a decimal string with at most 6 decimal places, such as 5 or 0.25',
+				displayOptions: { show: { operation: ['send'] } },
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'additionalFields',
+				type: 'collection',
+				placeholder: 'Add field',
+				default: {},
+				displayOptions: { show: { operation: ['send'] } },
+				options: [
+					{
+						displayName: 'Memo',
+						name: 'memo',
+						type: 'string',
+						default: '',
+						description:
+							'Text written on-chain with the payment, up to 1,024 bytes. Anyone can read it.',
+					},
+					{
+						displayName: 'Payment Reference',
+						name: 'paymentReference',
+						type: 'string',
+						default: '',
+						placeholder: 'order-1234',
+						description:
+							'Set this on every payment that must not happen twice, such as an order ID or the payment being refunded. A payment with the same reference in the search window is not sent again.',
+					},
+					{
+						displayName: 'Search Window (Hours)',
+						name: 'searchWindowHours',
+						type: 'number',
+						typeOptions: { minValue: 1 },
+						default: 24,
+						description: 'How far back to look for an earlier payment with the same reference',
+					},
+				],
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'balanceFields',
+				type: 'collection',
+				placeholder: 'Add field',
+				default: {},
+				displayOptions: { show: { operation: ['getBalance'] } },
+				options: [
+					{
+						displayName: 'Address',
+						name: 'address',
+						type: 'string',
+						default: '',
+						placeholder: '0x0000000000000000000000000000000000000000',
+						description: "Whose balance to read. Empty means the credential's receiving address.",
+					},
+				],
+			},
+			{
+				displayName: 'Transaction Hash',
+				name: 'transactionHash',
+				type: 'string',
+				required: true,
+				default: '',
+				placeholder: '0x…',
+				displayOptions: { show: { operation: ['getTransaction'] } },
+			},
+			...gatewayProperties,
 		],
 	};
 
-	// Stub: fails loudly, so no workflow can mistake it for a completed send.
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-		throw new NodeOperationError(this.getNode(), 'Arc Send is not built yet');
+		const operation = this.getNodeParameter('operation', 0) as string;
+		const credential = await this.getCredentials('arcAccountApi');
+		const isGateway = operation === GET_GATEWAY_BALANCE || operation === WITHDRAW_FROM_GATEWAY;
+		return [
+			isGateway
+				? await runGatewayOperation(this, operation, credential)
+				: await runArcOperation(this, operation, credential),
+		];
 	}
 }

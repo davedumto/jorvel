@@ -10,7 +10,8 @@ import type {
 
 import type { PaymentRecord } from '../../src/core/logs';
 import { attempt, createRpcClient, DEFAULT_CHUNK_SIZE } from '../../src/core/rpc';
-import { arcConnection, rpcTransport } from '../shared/arcConnection';
+import { arcConnection, chainProblem, rpcTransport } from '../shared/arcConnection';
+import type { ArcConnection } from '../shared/arcConnection';
 import { PaymentMonitor } from './PaymentMonitor';
 import type { SocketLike } from './PaymentMonitor';
 import { preparePosition } from './position';
@@ -151,8 +152,10 @@ export class ArcPaymentTrigger implements INodeType {
 		const credential = await this.getCredentials('arcAccountApi');
 		const options = this.getNodeParameter('options', {}) as IDataObject;
 
+		let connection: ArcConnection;
 		let settings: TriggerSettings;
 		try {
+			connection = arcConnection(credential);
 			settings = readSettings(
 				{
 					watchedAddress: this.getNodeParameter('watchedAddress'),
@@ -164,7 +167,7 @@ export class ArcPaymentTrigger implements INodeType {
 					compatibilityMode: options.compatibilityMode,
 					chunkSize: options.chunkSize ?? DEFAULT_CHUNK_SIZE,
 				},
-				arcConnection(credential),
+				connection,
 			);
 		} catch (error) {
 			throw new NodeOperationError(this.getNode(), (error as Error).message);
@@ -184,12 +187,8 @@ export class ArcPaymentTrigger implements INodeType {
 
 		const chain = await attempt(() => client.chainId());
 		if (!chain.ok) throw failure(chain.error);
-		if (chain.value !== BigInt(settings.network.chainId)) {
-			throw new NodeOperationError(
-				this.getNode(),
-				`The RPC endpoint is on chain ${chain.value}, not Arc ${settings.networkName} (${settings.network.chainId}).`,
-			);
-		}
+		const wrongChain = chainProblem(chain.value, connection);
+		if (wrongChain !== undefined) throw new NodeOperationError(this.getNode(), wrongChain);
 
 		if (this.getMode() === 'manual') {
 			let stopped = false;
