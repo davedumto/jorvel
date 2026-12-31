@@ -4,6 +4,7 @@
 //   node scripts/testnet/send.mjs addresses
 //   node scripts/testnet/send.mjs balances
 //   node scripts/testnet/send.mjs native|usdc|eurc|memo <amount> [memo text]
+//   node scripts/testnet/send.mjs deposit <amount>   (the watched wallet's USDC into Gateway)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ const RPC = 'https://rpc.testnet.arc.io';
 const USDC = '0x3600000000000000000000000000000000000000';
 const EURC = '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a';
 const MEMO = '0x5294E9927c3306DcBaDb03fe70b92e01cCede505';
+const GATEWAY_WALLET = '0x0077777d7EBA4688BDeF3E311b846F25870A19B9';
 
 const chain = defineChain({
 	id: 5042002,
@@ -36,7 +38,9 @@ const chain = defineChain({
 const erc20 = parseAbi([
 	'function transfer(address to, uint256 amount) returns (bool)',
 	'function balanceOf(address owner) view returns (uint256)',
+	'function approve(address spender, uint256 amount) returns (bool)',
 ]);
+const gatewayAbi = parseAbi(['function deposit(address token, uint256 value)']);
 const memoAbi = parseAbi([
 	'function memo(address target, bytes data, bytes32 memoId, bytes memoData)',
 ]);
@@ -83,6 +87,27 @@ async function send() {
 	}
 }
 
+/**
+ * Credits the watched wallet's Gateway balance. The Gateway Wallet must pull the tokens through
+ * deposit(): USDC sent to it with a plain transfer is not credited and is lost.
+ */
+async function deposit() {
+	const owner = createWalletClient({ account: watched, chain, transport: http() });
+	const units = parseUnits(value, 6);
+	const steps = [
+		['approve', { address: USDC, abi: erc20, args: [GATEWAY_WALLET, units] }],
+		['deposit', { address: GATEWAY_WALLET, abi: gatewayAbi, args: [USDC, units] }],
+	];
+	for (const [functionName, call] of steps) {
+		const hash = await owner.writeContract({ ...call, functionName });
+		const receipt = await client.waitForTransactionReceipt({ hash });
+		console.log(
+			JSON.stringify({ step: functionName, amount: value, hash, status: receipt.status }),
+		);
+		if (receipt.status !== 'success') throw new Error(`${functionName} reverted`);
+	}
+}
+
 if (command === 'addresses') {
 	console.log(JSON.stringify({ payer: payer.address, watched: watched.address }));
 } else if (command === 'balances') {
@@ -94,6 +119,8 @@ if (command === 'addresses') {
 		const eurc = formatUnits(await balance(EURC, who.address), 6);
 		console.log(`${name} ${who.address} USDC ${usdc} EURC ${eurc}`);
 	}
+} else if (command === 'deposit') {
+	await deposit();
 } else {
 	const hash = await send();
 	const receipt = await client.waitForTransactionReceipt({ hash });
