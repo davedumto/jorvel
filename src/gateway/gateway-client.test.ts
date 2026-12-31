@@ -186,3 +186,112 @@ describe('asking about a transfer spec', () => {
 		await expect(gateway.knowsTransferSpec(HASH)).rejects.toThrow(message);
 	});
 });
+
+describe('the Nanopayments calls', () => {
+	const NONCE = `0x${'cd'.repeat(32)}`;
+	const TRANSFER = {
+		id: 'transfer-1',
+		status: 'received',
+		fromAddress: DEPOSITOR,
+		toAddress: `0x${'22'.repeat(20)}`,
+		amount: '10000',
+		nonce: NONCE,
+		sendingNetwork: 'eip155:5042002',
+	};
+	const PAYLOAD = { x402Version: 2 } as never;
+	const REQUIREMENTS = { scheme: 'exact' } as never;
+
+	it('looks transfers up by payer and nonce', async () => {
+		const { gateway, requests } = ok({ transfers: [TRANSFER] });
+
+		await expect(gateway.findPayments(DEPOSITOR, NONCE)).resolves.toEqual([
+			{
+				id: 'transfer-1',
+				status: 'received',
+				from: DEPOSITOR,
+				to: TRANSFER.toAddress,
+				amount: BigInt(10000),
+				nonce: NONCE,
+				network: 'eip155:5042002',
+			},
+		]);
+		expect(requests[0].url).toBe(`${URL_BASE}/v1/x402/transfers?from=${DEPOSITOR}&nonce=${NONCE}`);
+	});
+
+	it('matches payer and nonce in either case, and drops any other record', async () => {
+		const { gateway } = ok({
+			transfers: [
+				{ ...TRANSFER, fromAddress: `0x${'33'.repeat(20)}` },
+				{ ...TRANSFER, nonce: `0x${'ee'.repeat(32)}` },
+				TRANSFER,
+			],
+		});
+		const found = await gateway.findPayments(DEPOSITOR, NONCE.toUpperCase().replace('0X', '0x'));
+		expect(found.map((transfer) => transfer.id)).toEqual(['transfer-1']);
+	});
+
+	it.each([
+		['no list', {}, 'no transfers'],
+		['an entry that is not a transfer', { transfers: [1] }, 'no transfer'],
+		[
+			'an amount that is not a number',
+			{ transfers: [{ ...TRANSFER, amount: '1.5' }] },
+			'not a number',
+		],
+		['a transfer with no status', { transfers: [{ ...TRANSFER, status: undefined }] }, 'status'],
+	])('refuses a lookup answer with %s', async (_name, body, message) => {
+		await expect(ok(body).gateway.findPayments(DEPOSITOR, NONCE)).rejects.toThrow(message);
+	});
+
+	it('posts the payload with the requirements, and returns the transfer ID', async () => {
+		const { gateway, requests } = ok({ success: true, transaction: 'transfer-1' });
+
+		await expect(gateway.settle(PAYLOAD, REQUIREMENTS)).resolves.toEqual({
+			success: true,
+			transferId: 'transfer-1',
+		});
+		expect(requests).toEqual([
+			{
+				method: 'POST',
+				url: `${URL_BASE}/v1/x402/settle`,
+				body: { paymentPayload: PAYLOAD, paymentRequirements: REQUIREMENTS },
+			},
+		]);
+	});
+
+	it('returns a rejection with its reason', async () => {
+		const { gateway } = ok({ success: false, errorReason: 'insufficient_balance' });
+		await expect(gateway.settle(PAYLOAD, REQUIREMENTS)).resolves.toEqual({
+			success: false,
+			reason: 'insufficient_balance',
+		});
+	});
+
+	it.each([
+		['unexpected_error', { success: false, errorReason: 'unexpected_error' }, 'unexpected_error'],
+		['no success field', {}, 'no success'],
+		['a success with no transfer ID', { success: true }, 'no transaction'],
+		['a rejection with no reason', { success: false }, 'no errorReason'],
+	])('does not take %s for a clear answer', async (_name, body, message) => {
+		await expect(ok(body).gateway.settle(PAYLOAD, REQUIREMENTS)).rejects.toThrow(message);
+	});
+});
+
+describe('settle answered with an HTTP status', () => {
+	const settle = (status: number) =>
+		client({ status, body: { message: 'Invalid request' } }).gateway.settle(
+			{} as never,
+			{} as never,
+		);
+
+	it('takes 400 as a rejection', async () => {
+		await expect(settle(400)).resolves.toEqual({
+			success: false,
+			reason: 'Gateway answered HTTP 400: Invalid request',
+		});
+	});
+
+	it.each([401, 429, 500, 503])('takes %i as no answer', async (status) => {
+		await expect(settle(status)).rejects.toThrow(`HTTP ${status}`);
+	});
+});

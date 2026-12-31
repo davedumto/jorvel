@@ -3,10 +3,12 @@
  * API reference: https://developers.circle.com/openapi/gateway.yaml
  * It does no I/O of its own and imports nothing from n8n: the caller injects the request function.
  */
+import { sameAddress } from '../core/address';
 import { parseAmount } from '../core/money';
 import type { Amount } from '../core/money';
 import { attempt } from '../core/rpc';
 import type { BurnIntent, TransferSpec } from './burn-intent';
+import type { PaymentPayload, PaymentRequirements } from './x402';
 
 export interface HttpRequest {
 	readonly method: 'GET' | 'POST';
@@ -53,7 +55,29 @@ export interface TransferState {
 	readonly fee?: Amount;
 }
 
+/** A Nanopayments transfer: one signed authorization that Gateway has taken. */
+export interface PaymentTransfer {
+	readonly id: string;
+	/** received, batched, confirmed, completed or failed. */
+	readonly status: string;
+	readonly from: string;
+	readonly to: string;
+	/** Base units. */
+	readonly amount: bigint;
+	readonly nonce: string;
+	/** CAIP-2 network the payer signed for. */
+	readonly network: string;
+}
+
+export type Settlement =
+	| { readonly success: true; readonly transferId: string }
+	| { readonly success: false; readonly reason: string };
+
 export interface GatewayClient {
+	/** The transfers Gateway holds for this payer and nonce. A nonce alone is not unique. */
+	findPayments(from: string, nonce: string): Promise<PaymentTransfer[]>;
+	/** Charges a signed authorization. Gateway never charges one twice. */
+	settle(paymentPayload: PaymentPayload, requirements: PaymentRequirements): Promise<Settlement>;
 	/** The USDC available to withdraw, on one domain. */
 	balance(depositor: string, domain: number): Promise<Amount>;
 	/** With Circle submitting the mint, so that the owner needs no gas. */
@@ -126,6 +150,58 @@ export function createGatewayClient(baseUrl: string, transport: HttpTransport): 
 	}
 
 	return {
+		async findPayments(from, nonce) {
+			const query = `from=${encodeURIComponent(from)}&nonce=${encodeURIComponent(nonce)}`;
+			const answer = object(await request('GET', `/v1/x402/transfers?${query}`), 'transfers');
+			if (!Array.isArray(answer.transfers)) {
+				throw new GatewayError("Gateway's answer has no transfers.");
+			}
+			return answer.transfers
+				.map((entry) => {
+					const transfer = object(entry, 'transfer');
+					return {
+						id: text(transfer.id, 'transfer id'),
+						status: text(transfer.status, 'transfer status'),
+						from: text(transfer.fromAddress, 'fromAddress'),
+						to: text(transfer.toAddress, 'toAddress'),
+						amount: units(transfer.amount, 'amount'),
+						nonce: text(transfer.nonce, 'nonce'),
+						network: text(transfer.sendingNetwork, 'sendingNetwork'),
+					};
+				})
+				.filter(
+					// Never trust the query alone: an ignored filter would match someone else's payment.
+					(transfer) =>
+						sameAddress(transfer.from, from) &&
+						// Hex, which Gateway writes in either case.
+						transfer.nonce.toLowerCase() === nonce.toLowerCase(),
+				);
+		},
+
+		async settle(paymentPayload, requirements) {
+			const sent = await attempt(() =>
+				request('POST', '/v1/x402/settle', {
+					paymentPayload,
+					paymentRequirements: requirements,
+				}),
+			);
+			if (!sent.ok) {
+				const error = sent.error as GatewayError;
+				// A body Gateway will not read is a rejection too. Anything else is no answer.
+				if (error.status === 400) return { success: false, reason: error.message };
+				throw error;
+			}
+			const answer = object(sent.value, 'settlement');
+			if (answer.success === true) {
+				return { success: true, transferId: text(answer.transaction, 'transaction') };
+			}
+			if (answer.success !== false) throw new GatewayError("Gateway's answer has no success.");
+			const reason = text(answer.errorReason, 'errorReason');
+			// Gateway could not say what happened, which is not a refusal.
+			if (reason === 'unexpected_error') throw new GatewayError(`Gateway answered ${reason}.`);
+			return { success: false, reason };
+		},
+
 		async knowsTransferSpec(transferSpecHash) {
 			const found = await attempt(() => request('GET', `/v1/transferSpec/${transferSpecHash}`));
 			if (found.ok) {
