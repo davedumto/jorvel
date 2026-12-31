@@ -64,6 +64,19 @@ function rivals(chain: FakeChain, times: number): RpcTransport {
 		return await chain.transport(request);
 	};
 }
+/**
+ * The provider passes the first transaction on to two backends: one takes it, and the answer comes
+ * from the other, which says the nonce is used. Only then is a missing receipt looked into.
+ */
+function resentByProvider(chain: FakeChain): RpcTransport {
+	return async (request) => {
+		const first = request.method === 'eth_sendRawTransaction' && chain.broadcasts.length === 0;
+		const answer = await chain.transport(request);
+		if (!first) return answer;
+		const error = { code: -32003, message: 'nonce too low' };
+		return { status: 200, body: { jsonrpc: '2.0', id: request.id, error } };
+	};
+}
 /** Raises the price so that a second transaction may replace a waiting one. */
 const raisePrice = (chain: FakeChain) => {
 	chain.gasPrice = BigInt(40) * GWEI;
@@ -502,7 +515,8 @@ describe('never twice in one run', () => {
 		const { chain, context } = setup();
 		for (const method of lagging) chain.failNext('missing', { method });
 
-		await expect(sendOnce(context)).resolves.toMatchObject({ status: 'sent' });
+		const sender = through(context, chain, resentByProvider(chain));
+		await expect(sendOnce(sender)).resolves.toMatchObject({ status: 'sent' });
 		expect(signed(chain)).toHaveLength(1);
 		expect(chain.payments()).toHaveLength(1);
 	});
@@ -514,7 +528,8 @@ describe('never twice in one run', () => {
 		}
 		chain.failNext('internal-error', { method: 'eth_getTransactionByHash' });
 
-		await expect(sendOnce(context)).resolves.toMatchObject({ status: 'sent' });
+		const sender = through(context, chain, resentByProvider(chain));
+		await expect(sendOnce(sender)).resolves.toMatchObject({ status: 'sent' });
 		expect(signed(chain)).toHaveLength(1);
 	});
 
