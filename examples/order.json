@@ -3,9 +3,9 @@
 	"nodes": [
 		{
 			"parameters": {
-				"content": "## Take an order\n1. Create a Data Table named **jorvel_orders** with these text columns: orderId, email, product, amount, token, status, expiresAt, paymentKey, paidAt.\n2. Pick that table in both Data Table nodes.\n3. In **Shop settings**, enter the address that receives payments.\n4. Set prices in **New order**.",
+				"content": "## Take an order\n1. Create a Data Table named **jorvel_orders** with these text columns: orderId, email, product, amount, token, status, expiresAt, paymentKey, paidAt, refundAddress, refundWallet.\n2. Pick that table in both Data Table nodes.\n3. In **Shop settings**, enter the address that receives payments.\n4. Set prices in **New order**.",
 				"width": 460,
-				"height": 300
+				"height": 320
 			},
 			"id": "876faa68-604f-5307-9180-acb6b11b8aaf",
 			"name": "Setup",
@@ -38,6 +38,10 @@
 								]
 							},
 							"requiredField": true
+						},
+						{
+							"fieldLabel": "Refund address (optional: your own wallet, not an exchange)",
+							"fieldType": "text"
 						}
 					]
 				},
@@ -106,7 +110,7 @@
 		},
 		{
 			"parameters": {
-				"jsCode": "// Gives each order its own amount, so that a plain transfer identifies it.\n// Amounts are whole millionths of a USDC (BigInt), never floating point.\nconst PRICES = { 'Starter pack': '0.10', 'Team pack': '12' };\nconst form = $('Order form').first().json;\nconst settings = $('Shop settings').first().json;\nconst price = PRICES[form.Product];\nif (!price) throw new Error(`No price for ${form.Product}`);\n\n// The same form the trigger uses: no trailing zeros.\nconst format = (units) => {\n  const digits = units.toString().padStart(7, '0');\n  const fraction = digits.slice(-6).replace(/0+$/, '');\n  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);\n};\n// A price such as '0.10' as whole millionths.\nconst toUnits = (text) => {\n  const [whole, fraction = ''] = text.split('.');\n  return BigInt(whole + fraction.padEnd(6, '0'));\n};\nconst now = Date.now();\nconst taken = new Set(\n  $input.all().map((item) => item.json)\n    .filter((order) => order.status === 'open' && Date.parse(order.expiresAt) > now)\n    .map((order) => order.amount),\n);\nlet amount;\nfor (let attempt = 0; attempt < 1000 && !amount; attempt++) {\n  // Adds 0.000001 to 0.009999 USDC to the price.\n  const extra = BigInt(1 + Math.floor(Math.random() * 9999));\n  const candidate = format(toUnits(price) + extra);\n  if (!taken.has(candidate)) amount = candidate;\n}\nif (!amount) throw new Error('No free amount for this price. Close or expire some open orders.');\n\nreturn [{ json: {\n  orderId: `ord-${now.toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,\n  email: form.Email,\n  product: form.Product,\n  amount,\n  token: 'USDC',\n  status: 'open',\n  expiresAt: new Date(now + Number(settings.expiryMinutes) * 60000).toISOString(),\n  paymentKey: '',\n  paidAt: '',\n} }];"
+				"jsCode": "// Gives each order its own amount, so that a plain transfer identifies it.\n// Amounts are whole millionths of a USDC (BigInt), never floating point.\nconst PRICES = { 'Starter pack': '0.10', 'Team pack': '12' };\nconst form = $('Order form').first().json;\nconst settings = $('Shop settings').first().json;\nconst price = PRICES[form.Product];\nif (!price) throw new Error(`No price for ${form.Product}`);\n\n// The same form the trigger uses: no trailing zeros.\nconst format = (units) => {\n  const digits = units.toString().padStart(7, '0');\n  const fraction = digits.slice(-6).replace(/0+$/, '');\n  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);\n};\n// A price such as '0.10' as whole millionths.\nconst toUnits = (text) => {\n  const [whole, fraction = ''] = text.split('.');\n  return BigInt(whole + fraction.padEnd(6, '0'));\n};\n// A refund goes only to a wallet given here: what is sent back to an exchange's shared wallet\n// may never reach the buyer.\nconst typed = String(form['Refund address (optional: your own wallet, not an exchange)'] ?? '').trim();\nconst usable = /^0x[0-9a-fA-F]{40}$/.test(typed) && !/^0x0{40}$/.test(typed) &&\n  typed.toLowerCase() !== String(settings.shopAddress).toLowerCase();\nconst refundAddress = usable ? typed : '';\nconst now = Date.now();\nconst taken = new Set(\n  $input.all().map((item) => item.json)\n    .filter((order) => order.status === 'open' && Date.parse(order.expiresAt) > now)\n    .map((order) => order.amount),\n);\nlet amount;\nfor (let attempt = 0; attempt < 1000 && !amount; attempt++) {\n  // Adds 0.000001 to 0.009999 USDC to the price.\n  const extra = BigInt(1 + Math.floor(Math.random() * 9999));\n  const candidate = format(toUnits(price) + extra);\n  if (!taken.has(candidate)) amount = candidate;\n}\nif (!amount) throw new Error('No free amount for this price. Close or expire some open orders.');\n\nreturn [{ json: {\n  orderId: `ord-${now.toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,\n  email: form.Email,\n  product: form.Product,\n  amount,\n  token: 'USDC',\n  status: 'open',\n  expiresAt: new Date(now + Number(settings.expiryMinutes) * 60000).toISOString(),\n  paymentKey: '',\n  paidAt: '',\n  // As typed, so that Arc Send can check its capital letters.\n  refundAddress,\n  // In lowercase, as the trigger writes a sender.\n  refundWallet: refundAddress.toLowerCase(),\n} }];"
 			},
 			"id": "955a7c45-d9f7-5b4b-a124-7d5baf8df922",
 			"name": "New order",
@@ -141,7 +145,7 @@
 			"parameters": {
 				"operation": "completion",
 				"completionTitle": "=Send exactly {{ $('New order').first().json.amount }} USDC",
-				"completionMessage": "=To {{ $('Shop settings').first().json.shopAddress }} on Arc, before {{ $('New order').first().json.expiresAt }}. Send this exact amount: it identifies your order {{ $('New order').first().json.orderId }}.",
+				"completionMessage": "=To {{ $('Shop settings').first().json.shopAddress }} on Arc, before {{ $('New order').first().json.expiresAt }}. Send this exact amount: it identifies your order {{ $('New order').first().json.orderId }}. {{ $('New order').first().json.refundAddress ? 'Refunds go to ' + $('New order').first().json.refundAddress + '.' : 'No refund address was saved.' }}",
 				"options": {}
 			},
 			"id": "2870eeda-f608-58d4-a7ea-0f222e0a5156",

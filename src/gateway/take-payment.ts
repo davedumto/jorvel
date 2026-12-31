@@ -23,8 +23,11 @@ export type PaymentOutcome =
 	| { readonly kind: 'paid'; readonly transferId: string }
 	/** Circle already had the signature before this request could charge it. */
 	| { readonly kind: 'used'; readonly transferId: string; readonly status: string }
-	/** Not charged, and Circle has no record of the signature. The payer may sign again. */
-	| { readonly kind: 'refused'; readonly reason: string }
+	/**
+	 * Not charged by this request. The payer may sign again, unless "mayBeCharged": the payment is
+	 * correctly signed for another price, and Circle was not asked whether it was taken at that one.
+	 */
+	| { readonly kind: 'refused'; readonly reason: string; readonly mayBeCharged?: true }
 	/** Another request is working on this signature right now. Nothing was done here. */
 	| { readonly kind: 'in progress' }
 	/**
@@ -68,6 +71,7 @@ export async function takePayment(
 ): Promise<PaymentOutcome> {
 	// Before the signature is marked as taken: a forged request must not hold up its payer.
 	const wrong = paymentProblem(read, context.requirements);
+	if (wrong === 'amount_mismatch') return { kind: 'refused', reason: wrong, mayBeCharged: true };
 	if (wrong !== undefined) return { kind: 'refused', reason: wrong };
 
 	const payment = read.signed;

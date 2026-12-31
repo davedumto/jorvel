@@ -163,7 +163,16 @@ describe('what a signed payment can pay for', () => {
 		},
 	);
 
-	it.each(['validAfter', 'validBefore'] as const)(
+	// The reply to amount_mismatch speaks of a signature that may have been charged.
+	it('reports amount_mismatch only for a correctly signed payment', async () => {
+		const { signed, ...rest } = await read({ value: '9999' });
+		const signature = `0x${'00'.repeat(65)}`;
+		const altered = { ...rest, signed: { ...signed, signature } };
+
+		expect(paymentProblem(altered, requirements)).toBe('invalid_signature');
+	});
+
+	it.each(['value', 'validAfter', 'validBefore'] as const)(
 		'refuses a %s past the largest uint256',
 		async (field) => {
 			const { signed, ...rest } = await read();

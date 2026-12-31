@@ -17,6 +17,8 @@ const testnet = NETWORKS.testnet;
 const SELLER = '0x3Ea511d054CeEBC85794977E9Ad63B63BE877C20';
 const NOW = 1_800_000_000;
 const SEVEN_DAYS = 604_800;
+const MAY_BE_CHARGED =
+	'If this signature was already charged, do not sign a new payment; contact the seller.';
 const BUYER = payer(`0x${'46'.repeat(32)}`);
 const OTHER_BUYER = payer(`0x${'47'.repeat(32)}`);
 
@@ -333,12 +335,74 @@ describe('what the payer cannot change', () => {
 		expect(answer.status).toBe(402);
 		expect(answer.run).toBeUndefined();
 		expect(gateway.requests).toEqual(asked);
-		expect(decode(answer.headers['PAYMENT-REQUIRED'])).toMatchObject({ error: reason });
+		expect(decode(answer.headers['PAYMENT-REQUIRED'])).toMatchObject({
+			error: reason === 'amount_mismatch' ? `amount_mismatch. ${MAY_BE_CHARGED}` : reason,
+		});
 		expect(decode(answer.headers['PAYMENT-RESPONSE'])).toEqual({
 			success: false,
 			errorReason: reason,
 			transaction: '',
 			network: testnet.networkId,
+		});
+	});
+
+	describe('after the price changed', () => {
+		/** Paid at 0.01, then the same signature sent to the workflow that now asks 0.02. */
+		async function sentAgain() {
+			const gateway = new FakeNanopayments();
+			const before = workflow(gateway);
+			const signature = await before.sign();
+			expect((await before.call({ signature })).run).toBeDefined();
+			const asked = gateway.requests.length;
+			const after = workflow(gateway, { parameters: { price: '0.02' } });
+			const answer = await after.call({ signature });
+			return { gateway, answer, asked };
+		}
+
+		it('tells the payer of a charged signature not to sign again', async () => {
+			const { gateway, answer, asked } = await sentAgain();
+			const error = `amount_mismatch. ${MAY_BE_CHARGED}`;
+
+			expect(answer.status).toBe(402);
+			expect(answer.run).toBeUndefined();
+			// Circle's buyer client shows the body's "error" and nothing else.
+			expect(answer.json).toMatchObject({ error });
+			expect(decode(answer.headers['PAYMENT-REQUIRED'])).toEqual(answer.json);
+			expect(decode(answer.headers['PAYMENT-RESPONSE'])).toMatchObject({
+				errorReason: 'amount_mismatch',
+			});
+			expect(gateway.requests).toHaveLength(asked);
+		});
+
+		it.each<[string, PaymentChanges]>([
+			['another recipient too', { value: '1', to: OTHER_BUYER.address }],
+			['another network too', { value: '1', accepted: { network: 'eip155:1' } }],
+		])('says nothing of it for a payment with %s', async (_name, changes) => {
+			const { call, sign } = setup();
+			const answer = await call({ signature: await sign(changes) });
+
+			expect(answer.status).toBe(402);
+			expect(JSON.stringify(answer.json)).not.toContain('already charged');
+		});
+
+		it('says nothing of it for a wrong amount signed by someone else', async () => {
+			const { call, sign } = setup();
+			const forged = decode(await sign({ value: '1' }, OTHER_BUYER));
+			forged.payload.authorization.from = BUYER.address;
+			const answer = await call({
+				signature: Buffer.from(JSON.stringify(forged)).toString('base64'),
+			});
+
+			expect(answer.json).toMatchObject({ error: 'invalid_signature' });
+		});
+
+		// Circle's own amount_mismatch comes after it was asked and showed no record.
+		it('says nothing of it when Circle gives that reason', async () => {
+			const { gateway, call, sign } = setup();
+			gateway.settles = [{ reject: 'amount_mismatch' }];
+			const answer = await call({ signature: await sign() });
+
+			expect(answer.json).toMatchObject({ error: 'amount_mismatch' });
 		});
 	});
 

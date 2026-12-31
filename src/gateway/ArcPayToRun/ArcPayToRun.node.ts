@@ -28,6 +28,10 @@ import type { PaymentRequirements, Resource } from '../x402';
 /** Seconds a payer waits before retrying a payment that could not be checked. */
 const RETRY_AFTER_SECONDS = 5;
 
+/** For a signature that may have been charged before the price changed. */
+const MAY_BE_CHARGED =
+	'If this signature was already charged, do not sign a new payment; contact the seller.';
+
 /** The settings a payment is judged by. Nothing here comes from the payer. */
 async function readSettings(context: IHookFunctions | IWebhookFunctions) {
 	const credential = await context.getCredentials('arcAccountApi');
@@ -55,8 +59,11 @@ function askForPayment(
 	requirements: PaymentRequirements,
 	resource: Resource,
 	reason?: string,
+	advice?: string,
 ): IWebhookResponseData {
-	const body = paymentRequired(requirements, resource, reason);
+	// The advice goes into "error": Circle's buyer client shows the payer nothing else.
+	const error = advice === undefined ? reason : `${reason}. ${advice}`;
+	const body = paymentRequired(requirements, resource, error);
 	const headers: Record<string, string> = { 'PAYMENT-REQUIRED': encodeHeader(body) };
 	if (reason !== undefined) {
 		headers['PAYMENT-RESPONSE'] = encodeHeader({
@@ -148,7 +155,8 @@ async function handleRequest(context: IWebhookFunctions): Promise<IWebhookRespon
 		payment,
 	);
 	if (outcome.kind === 'refused') {
-		return askForPayment(context, requirements, resource, outcome.reason);
+		const advice = outcome.mayBeCharged ? MAY_BE_CHARGED : undefined;
+		return askForPayment(context, requirements, resource, outcome.reason, advice);
 	}
 	if (outcome.kind !== 'paid') return turnAway(context, outcome, authorization);
 

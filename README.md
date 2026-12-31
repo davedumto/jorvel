@@ -30,6 +30,8 @@ A webhook trigger that charges USDC for each run, through [Circle Gateway Nanopa
 
 Set a **Price** (at least 0.000001 USDC), a **Description** and a **Reply Mode**. Each paid run outputs `payer`, `amount`, `network`, `transferId` and the request `body`.
 
+**Change a price when no purchases are in flight, or use a new workflow for the new price.** A payer who was charged at the old price and sends the same signature again, after a lost reply, is no longer told that it was used. The `402` says `amount_mismatch`, then: "If this signature was already charged, do not sign a new payment; contact the seller."
+
 - **Only `POST` is accepted.** Payers send it to the webhook URL with an x402 client, such as the one in Circle's [buyer quickstart](https://developers.circle.com/gateway/nanopayments/quickstarts/buyer), and need a Gateway balance. A request without payment gets `402` and starts no run.
 - **Serve the webhook over HTTPS.** Behind a reverse proxy, set n8n's `WEBHOOK_URL` to the public address: the payment request names that address as what is being paid for.
 - **Receipt** mode replies at once with the transfer ID, so deliver the result another way, such as to a callback URL in the request body. **Wait** mode replies with the workflow's result, and fits only workflows that finish within n8n Cloud's 100 seconds.
@@ -49,7 +51,6 @@ It sends USDC or EURC, gets a wallet's balances or one transaction, and gets or 
 
 - **Set a Payment Reference on every payment that must not happen twice**, such as an order ID or the `paymentKey` of the payment being refunded. A hash of it goes on-chain, and a later run within the search window (24 hours unless you change it) returns the earlier payment with status `already sent` and signs nothing. If that payment had another recipient, amount or token, the item fails instead. A reference field that is added but comes out empty is refused. Without a reference, running a workflow again, or n8n's Retry On Fail, pays again.
 - **Maximum Fee Per Gas** (200 Gwei unless you change it) caps what a send offers for gas. Nothing is sent when the network asks more.
-- To refund a payment, send its `amount6` and `token` to its `sender`. Use `amount6`, not `amount`: a USDC payment can have more decimal places than a send accepts.
 - Expect a payment to take about 10 seconds, plus about 20 seconds once per run for the reference search (measured on testnet).
 - **Check `status`.** `sent`, `already sent` and `already withdrawn` mean the money moved. `unknown` means no receipt came in time: look the hash up with Get Transaction before doing anything else. It can also mean that another transaction from the wallet took this one's place, or that the endpoint gave an error that does not say the payment was refused. Arc Send sends a payment without a reference only once, because a missing receipt proves nothing. A rerun with the same Payment Reference is safe. An unknown payment's hash may never be found, when the node refused it because another transaction was in the way; not finding it at once proves nothing, so check the wallet's balance, or rerun with the same Payment Reference. A run stops paying after an unknown payment, and the error lists every item as sent, unknown, failed or not tried. With "continue on fail", an item that was not tried names the unconfirmed payment in its way as `blockedBy`.
 - The fee is paid in USDC, including for EURC payments.
@@ -58,13 +59,26 @@ It sends USDC or EURC, gets a wallet's balances or one transaction, and gets or 
 - **Withdraw From Gateway** needs the key of the receiving address, and takes its fee from the Gateway balance on top of the amount. Circle submits the transaction, so no gas is needed. Circle's fee quote moves; nothing is withdrawn when it is above **Maximum Fee** (0.15 USDC unless you change it).
 - **Set a Reference on a withdrawal that must not happen twice.** The same amount with the same reference is then returned as `already withdrawn`. The same reference with another amount is a new withdrawal, and a withdrawal without a reference happens every time it runs.
 
+## Refunds
+
+A refund is a new payment that you send with **Arc Send**. Set its **Payment Reference** to the `paymentKey` of the payment you are refunding: running it again within the search window then returns the first refund as `already sent` instead of paying twice. Send the payment's `token` and `amount6`, not `amount`: a USDC payment can have more decimal places than a send accepts.
+
+**A trigger payment's `sender` may not be your customer's wallet.** A payment from an exchange comes from a wallet the exchange shares between its customers, and what you send back there may never reach your customer. Ask for a wallet of their own. A Pay-to-Run `payer` is the wallet that signed the payment, so it can be refunded directly.
+
+The example payment workflow refunds a payment that bought nothing (short, late, a second one) by itself only when:
+
+- its memo names an order whose buyer gave a refund address, which gets the refund, or
+- its sender is a wallet a buyer gave as their refund address on the order form.
+
+Otherwise it alerts you to ask the buyer for a refund address. It records the payment before it sends, so a replay does not refund it again, and it sends nothing under 0.01 USDC. The refund and its fee come from the wallet of the credential's private key. It treats every payment to the watched address as one for an order, so use an address that takes nothing else.
+
 ## Example workflows
 
-[examples/order.json](examples/order.json) takes an order and gives it its own amount. [examples/payment.json](examples/payment.json) matches payments to orders, by memo first and then by exact amount. Import both, then follow the note in each.
+[examples/order.json](examples/order.json) takes an order, with an optional refund address, and gives it its own amount. [examples/payment.json](examples/payment.json) matches payments to orders, by memo first and then by exact amount, and handles [refunds](#refunds). Import both, then follow the note in each.
 
 They use the Data Table node, which needs **n8n 1.113.0 or later** (1.110 to 1.112 have it only with `N8N_ENABLED_MODULES=data-table`).
 
-The payment workflow marks an order paid before it delivers, and only while the order is open. If two payments for one order arrive at the same moment, the second reaches the "already paid" alert. If your delivery fails, retry that run from the failed step.
+The payment workflow marks an order paid before it delivers, and only while the order is open. If two payments for one order arrive at the same moment, only one delivers, and the other is handled as a payment that bought nothing. If your delivery fails, retry that run from the failed step.
 
 **On n8n 1.x with SQLite, set `DB_SQLITE_POOL_SIZE=4`.** With the default setting n8n's Data Table cannot make that claim in one step: in a test with two payments sent at the same moment, 14 of 20 orders were delivered twice. n8n 3.8.4 delivered none twice.
 

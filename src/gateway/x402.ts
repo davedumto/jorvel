@@ -226,13 +226,15 @@ export function paymentProblem(
 	if (network !== requirements.network) return 'unsupported_network';
 	if (!sameAddress(asset, requirements.asset)) return 'unsupported_asset';
 	if (!sameAddress(authorization.to, requirements.payTo)) return 'address_mismatch';
-	if (BigInt(authorization.value) !== BigInt(requirements.amount)) return 'amount_mismatch';
-	const { validAfter, validBefore } = authorization;
-	if (BigInt(validAfter) >= UINT256_END || BigInt(validBefore) >= UINT256_END) {
+	const { value, validAfter, validBefore } = authorization;
+	if ([value, validAfter, validBefore].some((number) => BigInt(number) >= UINT256_END)) {
 		return 'invalid_payload';
 	}
 	const signer = recoverAddress(authorizationDigest(authorization, requirements), signature);
 	if (signer === undefined || !sameAddress(signer, authorization.from)) return 'invalid_signature';
+	// Last, so that this reason means a correctly signed payment at another price: one that may
+	// have been charged before the price changed.
+	if (BigInt(value) !== BigInt(requirements.amount)) return 'amount_mismatch';
 	return undefined;
 }
 
