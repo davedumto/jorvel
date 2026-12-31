@@ -1,0 +1,215 @@
+{
+	"name": "Jorvel example: take an order",
+	"nodes": [
+		{
+			"parameters": {
+				"content": "## Take an order\n1. Create a Data Table named **jorvel_orders** with these text columns: orderId, email, product, amount, token, status, expiresAt, paymentKey, paidAt.\n2. Pick that table in both Data Table nodes.\n3. In **Shop settings**, enter the address that receives payments.\n4. Set prices in **New order**.",
+				"width": 460,
+				"height": 300
+			},
+			"id": "876faa68-604f-5307-9180-acb6b11b8aaf",
+			"name": "Setup",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-520, -200]
+		},
+		{
+			"parameters": {
+				"formTitle": "Buy with USDC",
+				"formDescription": "Pay on Arc with the exact amount shown on the next page.",
+				"formFields": {
+					"values": [
+						{
+							"fieldLabel": "Email",
+							"fieldType": "email",
+							"requiredField": true
+						},
+						{
+							"fieldLabel": "Product",
+							"fieldType": "dropdown",
+							"fieldOptions": {
+								"values": [
+									{
+										"option": "Starter pack"
+									},
+									{
+										"option": "Team pack"
+									}
+								]
+							},
+							"requiredField": true
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "85181593-ebb9-57e2-9415-a02822a2844d",
+			"name": "Order form",
+			"type": "n8n-nodes-base.formTrigger",
+			"typeVersion": 2.2,
+			"position": [0, 0],
+			"webhookId": "64d2d567-29a2-55cc-bf82-a2369d2ae672"
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "942269ad-9345-5a3c-9db8-52d5ef57d1da",
+							"name": "shopAddress",
+							"value": "0xYOUR_ARC_ADDRESS",
+							"type": "string"
+						},
+						{
+							"id": "12971489-d2dc-5e0a-981a-c8b1d7236db8",
+							"name": "expiryMinutes",
+							"value": 60,
+							"type": "number"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "17da8371-932d-5457-9867-6a45c48fc12e",
+			"name": "Shop settings",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [220, 0]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "status",
+							"condition": "eq",
+							"keyValue": "open"
+						}
+					]
+				},
+				"returnAll": true
+			},
+			"id": "8d9a70f4-83f5-54e8-b788-25404540587c",
+			"name": "Open orders",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [440, 0],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"jsCode": "// Gives each order its own amount, so that a plain transfer identifies it.\n// Amounts are whole millionths of a USDC (BigInt), never floating point.\nconst PRICES = { 'Starter pack': '5', 'Team pack': '12' };\nconst form = $('Order form').first().json;\nconst settings = $('Shop settings').first().json;\nconst price = PRICES[form.Product];\nif (!price) throw new Error(`No price for ${form.Product}`);\n\n// The same form the trigger uses: no trailing zeros.\nconst format = (units) => {\n  const digits = units.toString().padStart(7, '0');\n  const fraction = digits.slice(-6).replace(/0+$/, '');\n  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);\n};\nconst now = Date.now();\nconst taken = new Set(\n  $input.all().map((item) => item.json)\n    .filter((order) => order.status === 'open' && Date.parse(order.expiresAt) > now)\n    .map((order) => order.amount),\n);\nlet amount;\nfor (let attempt = 0; attempt < 1000 && !amount; attempt++) {\n  // Adds 0.000001 to 0.009999 USDC to the price.\n  const extra = BigInt(1 + Math.floor(Math.random() * 9999));\n  const candidate = format(BigInt(price) * 1000000n + extra);\n  if (!taken.has(candidate)) amount = candidate;\n}\nif (!amount) throw new Error('No free amount for this price. Close or expire some open orders.');\n\nreturn [{ json: {\n  orderId: `ord-${now.toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,\n  email: form.Email,\n  product: form.Product,\n  amount,\n  token: 'USDC',\n  status: 'open',\n  expiresAt: new Date(now + Number(settings.expiryMinutes) * 60000).toISOString(),\n  paymentKey: '',\n  paidAt: '',\n} }];"
+			},
+			"id": "955a7c45-d9f7-5b4b-a124-7d5baf8df922",
+			"name": "New order",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [660, 0]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "insert",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"columns": {
+					"mappingMode": "autoMapInputData",
+					"value": null,
+					"matchingColumns": [],
+					"schema": []
+				},
+				"options": {}
+			},
+			"id": "33bc32ed-d1f8-5695-b884-6bd6a5036296",
+			"name": "Save order",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [880, 0]
+		},
+		{
+			"parameters": {
+				"operation": "completion",
+				"completionTitle": "=Send exactly {{ $('New order').first().json.amount }} USDC",
+				"completionMessage": "=To {{ $('Shop settings').first().json.shopAddress }} on Arc, before {{ $('New order').first().json.expiresAt }}. Send this exact amount: it identifies your order {{ $('New order').first().json.orderId }}.",
+				"options": {}
+			},
+			"id": "2870eeda-f608-58d4-a7ea-0f222e0a5156",
+			"name": "Show payment details",
+			"type": "n8n-nodes-base.form",
+			"typeVersion": 1,
+			"position": [1100, 0],
+			"webhookId": "12d04f75-7914-51c9-982c-f06a00a18d9e"
+		}
+	],
+	"connections": {
+		"Order form": {
+			"main": [
+				[
+					{
+						"node": "Shop settings",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Shop settings": {
+			"main": [
+				[
+					{
+						"node": "Open orders",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Open orders": {
+			"main": [
+				[
+					{
+						"node": "New order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"New order": {
+			"main": [
+				[
+					{
+						"node": "Save order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Save order": {
+			"main": [
+				[
+					{
+						"node": "Show payment details",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}

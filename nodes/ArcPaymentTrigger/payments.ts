@@ -2,11 +2,16 @@
 import { decodePayments, filterByMinimum, ignoreMintedUsdc } from '../../src/core/logs';
 import type { PaymentRecord } from '../../src/core/logs';
 import { EVENTS, SYSTEM_EMITTER } from '../../src/core/network';
-import { readLogChunks, readLogs } from '../../src/core/rpc';
-import type { LogFilter, RpcClient, Sleep } from '../../src/core/rpc';
+import { attempt, readLogChunks, readLogs } from '../../src/core/rpc';
+import type { LogFilter, RawLog, RpcClient, Sleep } from '../../src/core/rpc';
 import type { TriggerSettings } from './settings';
 
 export const PAUSE_BETWEEN_REQUESTS_MS = 200;
+/**
+ * Up to this many blocks, the memo logs are requested at the same time as the transfers, which
+ * saves a round trip while a payer is waiting. Longer ranges are catch-up.
+ */
+export const PARALLEL_MEMO_BLOCKS = 200;
 
 /** What both the range read and the live subscription ask for. */
 export function transferFilter(settings: TriggerSettings): {
@@ -47,20 +52,24 @@ export async function* readPaymentChunks(
 	const options = { sleep, chunkSize: settings.chunkSize, pauseMs: PAUSE_BETWEEN_REQUESTS_MS };
 	const filter: LogFilter = { ...transferFilter(settings), fromBlock, toBlock };
 
+	const readMemos = (from: bigint, to: bigint) =>
+		attempt(() =>
+			readLogs(client, { address: settings.network.memo, fromBlock: from, toBlock: to }, options),
+		);
+	const isShort = fromBlock <= toBlock && toBlock - fromBlock < BigInt(PARALLEL_MEMO_BLOCKS);
+	const early = isShort ? readMemos(fromBlock, toBlock) : undefined;
+
 	for await (const chunk of readLogChunks(client, filter, options)) {
-		let memoLogs: Awaited<ReturnType<typeof readLogs>> = [];
-		// Memos are read only for the blocks that hold a transfer to the watched address.
+		let memoLogs: RawLog[] = [];
+		// A long range reads memos only for the blocks that hold a transfer to the watched address.
 		if (chunk.logs.length > 0) {
-			await sleep(PAUSE_BETWEEN_REQUESTS_MS);
-			memoLogs = await readLogs(
-				client,
-				{
-					address: settings.network.memo,
-					fromBlock: BigInt(chunk.logs[0].blockNumber),
-					toBlock: BigInt(chunk.logs[chunk.logs.length - 1].blockNumber),
-				},
-				options,
-			);
+			const read = await (early ??
+				readMemos(
+					BigInt(chunk.logs[0].blockNumber),
+					BigInt(chunk.logs[chunk.logs.length - 1].blockNumber),
+				));
+			if (!read.ok) throw read.error;
+			memoLogs = read.value;
 		}
 
 		let payments = decodePayments(

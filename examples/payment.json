@@ -1,0 +1,363 @@
+{
+	"name": "Jorvel example: handle a payment",
+	"nodes": [
+		{
+			"parameters": {
+				"content": "## Handle a payment\nUses the **jorvel_orders** table from the order example. Pick it in the three Data Table nodes.\n\nIn **Arc Payment Trigger**, set the watched address to the one in the order example and keep Minimum Amount at 0, so short payments raise the alert.\n\nReplace **Deliver product** with your delivery, and connect **Alert** to email or chat.",
+				"width": 460,
+				"height": 320
+			},
+			"id": "876faa68-604f-5307-9180-acb6b11b8aaf",
+			"name": "Setup",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-520, -260]
+		},
+		{
+			"parameters": {
+				"watchedAddress": "",
+				"token": "USDC",
+				"minimumAmount": "0",
+				"ignoreMintedUsdc": true,
+				"options": {}
+			},
+			"id": "9f867f45-6dab-53de-b13a-3d5d7920e38f",
+			"name": "Arc Payment Trigger",
+			"type": "n8n-nodes-jorvel.arcPaymentTrigger",
+			"typeVersion": 1,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "paymentKey",
+							"condition": "eq",
+							"keyValue": "={{ $json.paymentKey }}"
+						}
+					]
+				},
+				"returnAll": false,
+				"limit": 1
+			},
+			"id": "623ddc61-a6da-589c-9d20-3cf6bcdac630",
+			"name": "Handled payments",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [220, 0],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "034e4429-bac7-5017-a3b5-8ae6f8bffe4b",
+							"leftValue": "={{ $json.id }}",
+							"rightValue": "",
+							"operator": {
+								"type": "number",
+								"operation": "exists",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "9b4bfc3a-d743-5380-9f21-f4e095d79044",
+			"name": "Already handled?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [440, 0]
+		},
+		{
+			"parameters": {},
+			"id": "05639316-8262-57ef-b281-7681b621e60e",
+			"name": "Skip",
+			"type": "n8n-nodes-base.noOp",
+			"typeVersion": 1,
+			"position": [660, -140]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "status",
+							"condition": "eq",
+							"keyValue": "open"
+						}
+					]
+				},
+				"returnAll": true
+			},
+			"id": "8d9a70f4-83f5-54e8-b788-25404540587c",
+			"name": "Open orders",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [660, 80],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"jsCode": "// Finds the order a payment pays for. The memo is tried first, then the exact amount.\nconst payment = $('Arc Payment Trigger').first().json;\nconst units = (text) => {\n  const [whole, fraction = ''] = String(text).split('.');\n  return BigInt(whole + fraction.padEnd(18, '0'));\n};\nconst now = Date.now();\nconst open = $input.all().map((item) => item.json).filter((order) =>\n  order.orderId && order.status === 'open' && order.token === payment.token &&\n  Date.parse(order.expiresAt) > now);\nconst paid = units(payment.amount);\n// A memo only names the order. The payment must still cover its price.\nconst order =\n  open.find((o) => o.orderId === payment.memoText && paid >= units(o.amount)) ??\n  open.find((o) => paid === units(o.amount));\n\nreturn [{ json: {\n  matched: Boolean(order),\n  orderId: order?.orderId ?? '',\n  email: order?.email ?? '',\n  product: order?.product ?? '',\n  paymentKey: payment.paymentKey,\n  amount: payment.amount,\n  token: payment.token,\n  explorerLink: payment.explorerLink,\n} }];"
+			},
+			"id": "e2558e26-5257-59b2-974c-eb44f0fdf760",
+			"name": "Match order",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [880, 80]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "0f24262f-07a3-50bf-bdf6-53d1b123c9fe",
+							"leftValue": "={{ $json.matched }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "f54f3d6c-64d4-50cd-80fb-1dcfee1945cc",
+			"name": "Order found?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1100, 80]
+		},
+		{
+			"parameters": {},
+			"id": "664c853c-8101-529f-b02c-4ed82c686ea6",
+			"name": "Deliver product",
+			"type": "n8n-nodes-base.noOp",
+			"typeVersion": 1,
+			"position": [1320, 0]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "update",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "orderId",
+							"condition": "eq",
+							"keyValue": "={{ $json.orderId }}"
+						}
+					]
+				},
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"status": "paid",
+						"paymentKey": "={{ $json.paymentKey }}",
+						"paidAt": "={{ $now.toISO() }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "status",
+							"displayName": "status",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paymentKey",
+							"displayName": "paymentKey",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paidAt",
+							"displayName": "paidAt",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "a5475d08-23ff-51fd-9e4f-eda4be8c8cc8",
+			"name": "Mark paid",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [1540, 0]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "7d5b6ca9-d6d2-5ba4-af61-6e9da9cb38c1",
+							"name": "alert",
+							"value": "=Payment of {{ $json.amount }} {{ $json.token }} matches no open order: {{ $json.explorerLink }}",
+							"type": "string"
+						},
+						{
+							"id": "8a32aaa9-9af9-5680-beda-8a3c60eba25a",
+							"name": "paymentKey",
+							"value": "={{ $json.paymentKey }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "b1fce506-a772-51ec-9ff2-053248a7ba56",
+			"name": "Alert: no matching order",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [1320, 200]
+		}
+	],
+	"connections": {
+		"Arc Payment Trigger": {
+			"main": [
+				[
+					{
+						"node": "Handled payments",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Handled payments": {
+			"main": [
+				[
+					{
+						"node": "Already handled?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Already handled?": {
+			"main": [
+				[
+					{
+						"node": "Skip",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Open orders",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Open orders": {
+			"main": [
+				[
+					{
+						"node": "Match order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Match order": {
+			"main": [
+				[
+					{
+						"node": "Order found?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Order found?": {
+			"main": [
+				[
+					{
+						"node": "Deliver product",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Alert: no matching order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Deliver product": {
+			"main": [
+				[
+					{
+						"node": "Mark paid",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}

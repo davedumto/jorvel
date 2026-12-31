@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { SYSTEM_EMITTER } from '../../src/core/network';
 import { beforeMemoLog, memoLog, txHash } from '../../src/core/testing/fabricate';
 import { FakeChain } from '../../src/core/testing/fake-chain';
 import { FakeHost, network, ONE, payment, SENDER, WATCHED } from './testing/harness';
@@ -249,7 +250,8 @@ describe('RPC unreachable or rate-limited', () => {
 
 	it('ends the scan, and the next one retries from the same place', async () => {
 		const host = await watching();
-		host.chain.failNext('timeout', { method: 'eth_getLogs', times: 6 });
+		// Six for each of the two reads in flight.
+		host.chain.failNext('timeout', { method: 'eth_getLogs', times: 12 });
 		host.mine(payment(101));
 		host.socket.log(payment(101));
 		for (let second = 0; second < 40; second++) {
@@ -485,12 +487,58 @@ describe('filters', () => {
 		expect(host.blocks).toEqual(blocks);
 	});
 
-	it('reads the Memo contract only when a transfer was found', async () => {
+	const memoReads = (host: FakeHost) =>
+		host.chain.requests.filter((r) => JSON.stringify(r.params).includes(network.memo));
+
+	it('asks for memos together with the transfers on a short range', async () => {
 		const host = await watching();
-		const memoReads = () =>
-			host.chain.requests.filter((r) => JSON.stringify(r.params).includes(network.memo)).length;
-		expect(memoReads()).toBe(0);
+		const before = host.chain.requests.length;
 		await announce(host, payment(101));
-		expect(memoReads()).toBe(1);
+		const methods = host.chain.requests.slice(before).map((r) => JSON.stringify(r.params));
+		expect(methods[1]).toContain(network.memo);
+		expect(methods[2]).toContain(SYSTEM_EMITTER);
+	});
+
+	it('on a long range reads the Memo contract only where a transfer was found', async () => {
+		const host = await watching();
+		host.deactivate();
+		host.mine(payment(101, { to: SENDER }));
+		host.chain.head = BigInt(1000);
+		const before = memoReads(host).length;
+		await host.activate();
+		await host.clock.advance(3000);
+		expect(memoReads(host)).toHaveLength(before);
+
+		host.deactivate();
+		host.mine(payment(1500));
+		await host.activate();
+		await host.clock.advance(3000);
+		expect(memoReads(host).slice(before)).toHaveLength(1);
+		expect(memoReads(host)[before].params[0]).toMatchObject({
+			fromBlock: '0x5dc',
+			toBlock: '0x5dc',
+		});
+	});
+
+	it('ends the scan when the memos cannot be read, and retries', async () => {
+		const host = await watching();
+		const answer = host.chain.transport;
+		let fail = true;
+		host.deactivate();
+		Object.assign(host.chain, {
+			transport: async (request: Parameters<typeof answer>[0]) => {
+				if (fail && JSON.stringify(request.params).includes(network.memo)) {
+					throw new Error('ECONNRESET');
+				}
+				return answer(request);
+			},
+		});
+		host.mine(payment(101));
+		await host.activate();
+		await host.clock.advance(3000);
+		expect(host.delivered).toEqual([]);
+		fail = false;
+		await host.clock.advance(61_000);
+		expect(host.blocks).toEqual([101]);
 	});
 });
