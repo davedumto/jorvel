@@ -7,7 +7,6 @@ import type {
 } from 'n8n-workflow';
 
 import { GET_GATEWAY_BALANCE, WITHDRAW_FROM_GATEWAY } from '../../src/gateway/send-operations';
-import { testArcAccount } from '../shared/testArcAccount';
 
 export class ArcSend implements INodeType {
 	description: INodeTypeDescription = {
@@ -29,7 +28,7 @@ export class ArcSend implements INodeType {
 		// Not an AI tool in the first release. n8n's lint wants the property present,
 		// and its type has no `false`.
 		usableAsTool: undefined,
-		credentials: [{ name: 'arcAccountApi', required: true, testedBy: 'arcAccountTest' }],
+		credentials: [{ name: 'arcAccountApi', required: true }],
 		properties: [
 			{
 				displayName: 'This node is not built yet, so running it fails without sending anything',
@@ -62,8 +61,6 @@ export class ArcSend implements INodeType {
 			},
 		],
 	};
-
-	methods = { credentialTest: { arcAccountTest: testArcAccount } };
 
 	// Stub: fails loudly, so no workflow can mistake it for a completed send.
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {

@@ -1,4 +1,11 @@
-import type { ICredentialType, INodeProperties } from 'n8n-workflow';
+import type { ICredentialTestRequest, ICredentialType, INodeProperties } from 'n8n-workflow';
+
+import { NETWORKS } from '../src/core/network';
+
+const { mainnet, testnet } = NETWORKS;
+
+/** The RPC URL that was set, or the public one for the chosen network. */
+const RPC_URL = `={{ ($credentials.rpcUrl || '').trim() || ($credentials.network === 'mainnet' ? '${mainnet.rpcUrl}' : '${testnet.rpcUrl}') }}`;
 
 export class ArcAccountApi implements ICredentialType {
 	name = 'arcAccountApi';
@@ -58,4 +65,32 @@ export class ArcAccountApi implements ICredentialType {
 			description: 'Needed only to send or withdraw',
 		},
 	];
+
+	/**
+	 * Asks the RPC URL for its chain ID. It is a request for n8n to make, so it goes the way n8n's
+	 * other requests go, through a proxy if one is set. n8n's rules can only fail a test on a value
+	 * equal to a fixed one, so this shows that the endpoint answers, not that it is on the chosen
+	 * network. Activating a workflow checks the network. n8n allows this request five minutes and
+	 * ignores a time limit set here.
+	 */
+	test: ICredentialTestRequest = {
+		request: {
+			method: 'POST',
+			baseURL: RPC_URL,
+			url: '',
+			body: { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] },
+			json: true,
+		},
+		rules: [
+			{
+				// No "result" means a JSON-RPC error, or an answer that is not JSON-RPC.
+				type: 'responseSuccessBody',
+				properties: {
+					key: 'result',
+					value: undefined,
+					message: 'The RPC URL did not answer eth_chainId with a chain ID',
+				},
+			},
+		],
+	};
 }
