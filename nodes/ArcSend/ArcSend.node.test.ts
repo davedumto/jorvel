@@ -90,7 +90,7 @@ describe('send', () => {
 			transactionHash: chain.payments()[0].hash,
 			blockNumber: 101,
 			fee: '0.00125',
-			explorerLink: `https://explorer.testnet.arc.io/tx/${chain.payments()[0].hash}`,
+			explorerLink: `${network.explorerUrl}/tx/${chain.payments()[0].hash}`,
 			token: 'USDC',
 			amount: '5',
 			recipient: RECIPIENT,
@@ -255,9 +255,9 @@ describe('send', () => {
 
 	it('refuses an RPC endpoint on another network', async () => {
 		const { chain, execute } = setup('send', { items: [payment()] });
-		chain.chainId = BigInt(5042);
+		chain.chainId = BigInt(1);
 
-		await expect(execute()).rejects.toThrow('chain 5042, not Arc testnet (5042002)');
+		await expect(execute()).rejects.toThrow(`chain 1, not Arc testnet (${network.chainId})`);
 		expect(chain.broadcasts).toHaveLength(0);
 	});
 

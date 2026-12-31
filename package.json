@@ -28,6 +28,7 @@
 		"lint": "n8n-node lint && eslint -c eslint.extra.config.mjs src/gateway src/core",
 		"lint:fix": "n8n-node lint --fix && eslint -c eslint.extra.config.mjs --fix src/gateway src/core",
 		"test": "tsc -p tsconfig.test.json && vitest run --coverage",
+		"test:mainnet": "vitest run --mode mainnet --coverage.enabled=false",
 		"scan": "npx --yes --ignore-scripts @n8n/scan-community-package@1.9.0 .",
 		"release": "n8n-node release",
 		"prepublishOnly": "n8n-node prerelease"

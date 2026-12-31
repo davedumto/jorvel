@@ -1,8 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
 	test: {
+		// `--mode mainnet` puts mainnet's values where the tests ask for testnet.
+		setupFiles: mode === 'mainnet' ? ['src/core/testing/mainnet.ts'] : [],
 		include: ['src/**/*.test.ts', 'nodes/**/*.test.ts', 'scripts/**/*.test.mjs'],
+		// The network table's own test states testnet's values, which this mode replaces.
+		exclude: mode === 'mainnet' ? ['src/core/network.test.ts'] : [],
 		coverage: {
 			provider: 'v8',
 			include: ['src/core/**/*.ts', 'src/gateway/**/*.ts', 'nodes/**/*.ts'],
@@ -13,4 +17,4 @@ export default defineConfig({
 			},
 		},
 	},
-});
+}));

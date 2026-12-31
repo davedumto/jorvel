@@ -156,7 +156,7 @@ export class FakeChain {
 	onSleep?: (milliseconds: number) => void;
 
 	constructor(options: { chainId?: bigint; head?: bigint; logs?: readonly RawLog[] } = {}) {
-		this.chainId = options.chainId ?? BigInt(5042002);
+		this.chainId = options.chainId ?? BigInt(network.chainId);
 		this.head = options.head ?? BigInt(0);
 		this.logs.push(...(options.logs ?? []));
 	}

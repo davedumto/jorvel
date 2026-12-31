@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NETWORKS } from './network';
 import type { JsonRpcRequest, RawLog, TransportResponse } from './rpc';
 import {
 	createRpcClient,
@@ -42,7 +43,7 @@ function answering(respond: (request: JsonRpcRequest) => TransportResponse) {
 describe('typed calls', () => {
 	it('reads the chain ID and block number as bigint', async () => {
 		const { client, chain } = setup();
-		await expect(client.chainId()).resolves.toBe(n(5042002));
+		await expect(client.chainId()).resolves.toBe(n(NETWORKS.testnet.chainId));
 		await expect(client.blockNumber()).resolves.toBe(n(100));
 		expect(chain.requests.map((r) => r.method)).toEqual(['eth_chainId', 'eth_blockNumber']);
 		expect(chain.requests[0].id).not.toBe(chain.requests[1].id);

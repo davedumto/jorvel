@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import { NETWORKS } from '../../src/core/network';
 import { arcConnection } from '../shared/arcConnection';
 import { settingsFor, WATCHED } from './testing/harness';
+
+const { mainnet, testnet } = NETWORKS;
 
 describe('trigger settings', () => {
 	it('normalizes what was typed', () => {
@@ -42,8 +45,8 @@ describe('trigger settings', () => {
 
 describe('endpoints from the credential', () => {
 	it.each([
-		[{ network: 'mainnet' }, 'https://rpc.mainnet.arc.io', 'wss://rpc.mainnet.arc.io'],
-		[{ network: 'testnet', rpcUrl: ' ' }, 'https://rpc.testnet.arc.io', 'wss://rpc.testnet.arc.io'],
+		[{ network: 'mainnet' }, mainnet.rpcUrl, mainnet.wsUrl],
+		[{ network: 'testnet', rpcUrl: ' ' }, testnet.rpcUrl, testnet.wsUrl],
 		[
 			{ network: 'testnet', rpcUrl: 'https://node.example/key' },
 			'https://node.example/key',
@@ -54,11 +57,7 @@ describe('endpoints from the credential', () => {
 			'http://localhost:8545',
 			'ws://localhost:8545',
 		],
-		[
-			{ network: 'testnet', wsUrl: 'wss://other.example' },
-			'https://rpc.testnet.arc.io',
-			'wss://other.example',
-		],
+		[{ network: 'testnet', wsUrl: 'wss://other.example' }, testnet.rpcUrl, 'wss://other.example'],
 	])('reads %j', (credential, rpcUrl, wsUrl) => {
 		expect(arcConnection(credential)).toMatchObject({ rpcUrl, wsUrl });
 	});

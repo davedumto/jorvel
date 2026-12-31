@@ -118,11 +118,11 @@ describe('activation', () => {
 	});
 
 	it('RPC endpoint is on another network', async () => {
-		const chain = new FakeChain({ head: BigInt(100), chainId: BigInt(5042) });
+		const chain = new FakeChain({ head: BigInt(100), chainId: BigInt(1) });
 		const { start, state } = context({ chain });
 		await expect(start()).rejects.toMatchObject({
 			name: 'NodeOperationError',
-			message: expect.stringContaining('chain 5042, not Arc testnet (5042002)'),
+			message: expect.stringContaining(`chain 1, not Arc testnet (${network.chainId})`),
 		});
 		expect(state).toEqual({});
 	});

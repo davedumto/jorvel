@@ -182,7 +182,7 @@ describe('a request without a payment', () => {
 			accepts: [
 				{
 					scheme: 'exact',
-					network: 'eip155:5042002',
+					network: testnet.networkId,
 					asset: testnet.usdc,
 					amount: '10000',
 					payTo: SELLER,
@@ -226,7 +226,7 @@ describe('a paid request', () => {
 		const paid = {
 			payer: BUYER.address,
 			amount: '0.01',
-			network: 'eip155:5042002',
+			network: testnet.networkId,
 			transferId: gateway.transfers[0].id,
 		};
 		expect(answer.status).toBe(200);

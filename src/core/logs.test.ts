@@ -13,6 +13,12 @@ import nativeSend from './testing/fixtures/native-usdc-send.json';
 import erc20Transfer from './testing/fixtures/usdc-erc20-transfer.json';
 
 const network = NETWORKS.testnet;
+/** What the fixtures were recorded on. They name testnet's own contract, whatever is being tested. */
+const recordedOn = {
+	...network,
+	eurc: '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a',
+	explorerUrl: 'https://explorer.testnet.arc.io',
+};
 const SENDER = '0x1111111111111111111111111111111111111111';
 const WATCHED = '0x2222222222222222222222222222222222222222';
 const OTHER = '0x3333333333333333333333333333333333333333';
@@ -29,7 +35,7 @@ function decodeFixture(fixture: { logs: RawLog[] }) {
 	const transfer = fixture.logs.find((log) => log.topics.length === 3) as RawLog;
 	return decodePayments(
 		fixture.logs,
-		{ network, watchedAddress: addressOf(transfer.topics[2]) },
+		{ network: recordedOn, watchedAddress: addressOf(transfer.topics[2]) },
 		fixture.logs,
 	);
 }
@@ -108,7 +114,7 @@ describe('recorded testnet transactions', () => {
 		const range = { fromBlock: block, toBlock: block };
 		const transfers = await readLogs(
 			client,
-			{ ...range, address: [SYSTEM_EMITTER, network.eurc] },
+			{ ...range, address: [SYSTEM_EMITTER, recordedOn.eurc] },
 			{ sleep: chain.sleep },
 		);
 		const memos = await readLogs(
@@ -117,7 +123,7 @@ describe('recorded testnet transactions', () => {
 			{ sleep: chain.sleep },
 		);
 		const watchedAddress = addressOf(transfers[0].topics[2]);
-		expect(decodePayments(transfers, { network, watchedAddress }, memos)).toEqual(
+		expect(decodePayments(transfers, { network: recordedOn, watchedAddress }, memos)).toEqual(
 			decodeFixture(memoTransfer),
 		);
 	});

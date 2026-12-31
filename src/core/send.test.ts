@@ -58,7 +58,7 @@ describe('a payment', () => {
 		const result = await sendOnce(context);
 
 		const transaction = transactionOf(chain.broadcasts[0]);
-		expect(transaction).toMatchObject({ chainId: 5042002, to: network.usdc, nonce: 0 });
+		expect(transaction).toMatchObject({ chainId: network.chainId, to: network.usdc, nonce: 0 });
 		expect(transaction.value ?? BigInt(0)).toBe(BigInt(0));
 		const call = decodeFunctionData({
 			abi: parseAbi(['function transfer(address,uint256)']),
@@ -72,7 +72,7 @@ describe('a payment', () => {
 			blockNumber: 500_001,
 			// 50,000 gas at 20 + 5 Gwei.
 			fee: '0.00125',
-			explorerLink: `https://explorer.testnet.arc.io/tx/${result.transactionHash}`,
+			explorerLink: `${network.explorerUrl}/tx/${result.transactionHash}`,
 			token: 'USDC',
 			amount: '5',
 			recipient: RECIPIENT,

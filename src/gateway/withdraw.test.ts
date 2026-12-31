@@ -61,7 +61,7 @@ describe('withdrawing from Gateway', () => {
 			fee: QUOTE,
 			amount: '0.5',
 			recipient: account.address,
-			explorerLink: `https://explorer.testnet.arc.io/tx/${MINT_HASH}`,
+			explorerLink: `${network.explorerUrl}/tx/${MINT_HASH}`,
 		});
 		const [intent] = intents(gateway);
 		const word = (address: string) => pad(address.toLowerCase() as `0x${string}`);
@@ -276,7 +276,7 @@ describe('the failure table: withdrawals', () => {
 		});
 
 		it('returns the earlier mint as already withdrawn, and signs nothing', async () => {
-			const { gateway, context } = setup();
+			const { gateway, context, network } = setup();
 			await withdraw(context, referenced());
 			const before = balance(gateway);
 
@@ -288,7 +288,7 @@ describe('the failure table: withdrawals', () => {
 				fee: null,
 				amount: '1',
 				recipient: account.address,
-				explorerLink: `https://explorer.testnet.arc.io/tx/${MINT_HASH}`,
+				explorerLink: `${network.explorerUrl}/tx/${MINT_HASH}`,
 			});
 			expect(posted(gateway)).toBe(1);
 			expect(balance(gateway)).toBe(before);

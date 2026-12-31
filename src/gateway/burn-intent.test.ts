@@ -76,6 +76,13 @@ function randomIntent(random: ReturnType<typeof seededRandom>): BurnIntent {
 	};
 }
 
+/** Testnet's contracts, written out: the chain answered for these, whatever is being tested. */
+const RECORDED_ON = {
+	gatewayWallet: '0x0077777d7EBA4688BDeF3E311b846F25870A19B9',
+	gatewayMinter: '0x0022222ABE238Cc2C7Bb1f21003F0a260052475B',
+	usdc: '0x3600000000000000000000000000000000000000',
+};
+
 describe('what the owner signs to withdraw', () => {
 	it('uses the domain that the Gateway Wallet contract reports', () => {
 		// domainSeparator() read from 0x0077777d7EBA4688BDeF3E311b846F25870A19B9 on Arc testnet.
@@ -126,15 +133,15 @@ describe('what the owner signs to withdraw', () => {
 
 	it('changes with the network, through the addresses it names', () => {
 		const spec = randomIntent(seededRandom('networks')).spec;
-		const on = (name: 'mainnet' | 'testnet') =>
+		const on = (gatewayWallet: string) =>
 			bytesToHex(
 				burnIntentDigest({
 					maxBlockHeight: BigInt(1),
 					maxFee: BigInt(1),
-					spec: { ...spec, sourceContract: addressToBytes32(NETWORKS[name].gatewayWallet) },
+					spec: { ...spec, sourceContract: addressToBytes32(gatewayWallet) },
 				}),
 			);
-		expect(on('mainnet')).not.toBe(on('testnet'));
+		expect(on(NETWORKS.mainnet.gatewayWallet)).not.toBe(on(RECORDED_ON.gatewayWallet));
 	});
 
 	it('pads an address to 32 bytes', () => {
@@ -153,15 +160,14 @@ describe('what the owner signs to withdraw', () => {
 
 describe('the transfer spec hash', () => {
 	const owner = addressToBytes32('0x3Ea511d054CeEBC85794977E9Ad63B63BE877C20');
-	const testnet = NETWORKS.testnet;
 	const spec = (value: bigint): TransferSpec => ({
 		version: 1,
 		sourceDomain: 26,
 		destinationDomain: 26,
-		sourceContract: addressToBytes32(testnet.gatewayWallet),
-		destinationContract: addressToBytes32(testnet.gatewayMinter),
-		sourceToken: addressToBytes32(testnet.usdc),
-		destinationToken: addressToBytes32(testnet.usdc),
+		sourceContract: addressToBytes32(RECORDED_ON.gatewayWallet),
+		destinationContract: addressToBytes32(RECORDED_ON.gatewayMinter),
+		sourceToken: addressToBytes32(RECORDED_ON.usdc),
+		destinationToken: addressToBytes32(RECORDED_ON.usdc),
 		sourceDepositor: owner,
 		destinationRecipient: owner,
 		sourceSigner: owner,

@@ -3,8 +3,10 @@ import type { INodeTypes } from 'n8n-workflow';
 import { describe, expect, it } from 'vitest';
 
 import { ArcAccountApi } from '../../credentials/ArcAccountApi.credentials';
+import { NETWORKS } from '../../src/core/network';
 
 const { request, rules = [] } = new ArcAccountApi().test;
+const { mainnet, testnet } = NETWORKS;
 
 /** Resolves the request's URL with n8n's own expression engine. */
 async function url(credential: Record<string, string>): Promise<unknown> {
@@ -37,10 +39,10 @@ describe('Arc account connection test', () => {
 	});
 
 	it.each([
-		['testnet, no URL', { network: 'testnet', rpcUrl: '' }, 'https://rpc.testnet.arc.io'],
-		['mainnet, no URL', { network: 'mainnet', rpcUrl: '' }, 'https://rpc.mainnet.arc.io'],
-		['a URL of blanks', { network: 'testnet', rpcUrl: '  ' }, 'https://rpc.testnet.arc.io'],
-		['no URL field', { network: 'testnet' }, 'https://rpc.testnet.arc.io'],
+		['testnet, no URL', { network: 'testnet', rpcUrl: '' }, testnet.rpcUrl],
+		['mainnet, no URL', { network: 'mainnet', rpcUrl: '' }, mainnet.rpcUrl],
+		['a URL of blanks', { network: 'testnet', rpcUrl: '  ' }, testnet.rpcUrl],
+		['no URL field', { network: 'testnet' }, testnet.rpcUrl],
 		[
 			'a URL that was set',
 			{ network: 'mainnet', rpcUrl: ' https://node.example/key ' },
