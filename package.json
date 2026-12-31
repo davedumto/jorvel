@@ -32,6 +32,7 @@
 	},
 	"files": [
 		"dist",
+		"examples",
 		"!dist/*.png",
 		"!dist/docs",
 		"!dist/tsconfig.tsbuildinfo"

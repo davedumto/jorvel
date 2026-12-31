@@ -24,3 +24,4 @@ UTC--*
 
 # Operating system files
 .DS_Store
+/docs
