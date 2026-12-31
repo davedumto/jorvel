@@ -1,0 +1,141 @@
+import { TypedDataEncoder, Wallet } from 'ethers';
+import { hashDomain, hashTypedData, keccak256, pad, toHex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { describe, expect, it } from 'vitest';
+import { bytesToHex } from '../core/bytes';
+import { NETWORKS } from '../core/network';
+import { accountFromKey } from '../core/signer';
+import { seededRandom } from '../core/testing/random';
+import {
+	addressToBytes32,
+	burnIntentDigest,
+	domainSeparator,
+	DOMAIN,
+	signBurnIntent,
+} from './burn-intent';
+import type { BurnIntent } from './burn-intent';
+
+const hex = (bytes: Uint8Array) => bytesToHex(bytes) as `0x${string}`;
+
+// The types as Circle's forwarding service how-to declares them.
+const TYPES = {
+	TransferSpec: [
+		{ name: 'version', type: 'uint32' },
+		{ name: 'sourceDomain', type: 'uint32' },
+		{ name: 'destinationDomain', type: 'uint32' },
+		{ name: 'sourceContract', type: 'bytes32' },
+		{ name: 'destinationContract', type: 'bytes32' },
+		{ name: 'sourceToken', type: 'bytes32' },
+		{ name: 'destinationToken', type: 'bytes32' },
+		{ name: 'sourceDepositor', type: 'bytes32' },
+		{ name: 'destinationRecipient', type: 'bytes32' },
+		{ name: 'sourceSigner', type: 'bytes32' },
+		{ name: 'destinationCaller', type: 'bytes32' },
+		{ name: 'value', type: 'uint256' },
+		{ name: 'salt', type: 'bytes32' },
+		{ name: 'hookData', type: 'bytes' },
+	],
+	BurnIntent: [
+		{ name: 'maxBlockHeight', type: 'uint256' },
+		{ name: 'maxFee', type: 'uint256' },
+		{ name: 'spec', type: 'TransferSpec' },
+	],
+};
+
+const viemTypedData = (intent: BurnIntent) =>
+	({
+		domain: DOMAIN,
+		types: TYPES,
+		primaryType: 'BurnIntent',
+		message: intent,
+	}) as never;
+
+function randomIntent(random: ReturnType<typeof seededRandom>): BurnIntent {
+	const word = () => hex(random.bytes(32));
+	return {
+		maxBlockHeight: random.uint(32),
+		maxFee: random.uint(32),
+		spec: {
+			version: random.below(2 ** 31),
+			sourceDomain: random.below(100),
+			destinationDomain: random.below(100),
+			sourceContract: word(),
+			destinationContract: word(),
+			sourceToken: word(),
+			destinationToken: word(),
+			sourceDepositor: word(),
+			destinationRecipient: word(),
+			sourceSigner: word(),
+			destinationCaller: word(),
+			value: random.uint(32),
+			salt: word(),
+			hookData: hex(random.bytes(random.pick([0, 0, 1, 32, 100]))),
+		},
+	};
+}
+
+describe('what the owner signs to withdraw', () => {
+	it('uses the domain that the Gateway Wallet contract reports', () => {
+		// domainSeparator() read from 0x0077777d7EBA4688BDeF3E311b846F25870A19B9 on Arc testnet.
+		const onChain = '0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34';
+		expect(bytesToHex(domainSeparator())).toBe(onChain);
+		expect(hashDomain({ domain: DOMAIN, types: { EIP712Domain: [
+			{ name: 'name', type: 'string' },
+			{ name: 'version', type: 'string' },
+		] } })).toBe(onChain);
+	});
+
+	it('matches the type hashes in the contract source', () => {
+		const typeHash = (text: string) => keccak256(toHex(text));
+		const transferSpec = `TransferSpec(${TYPES.TransferSpec.map((f) => `${f.type} ${f.name}`).join(',')})`;
+		// TRANSFER_SPEC_TYPEHASH and BURN_INTENT_TYPEHASH in lib/TransferSpec.sol and lib/BurnIntents.sol.
+		expect(typeHash(transferSpec)).toBe(
+			'0x44409c7ba8872720f5fc290d2788c2d70a3905b7ca1cdb2ffa152791a69e089b',
+		);
+		expect(typeHash(`BurnIntent(uint256 maxBlockHeight,uint256 maxFee,TransferSpec spec)${transferSpec}`)).toBe(
+			'0x8b99d17a83a2dd1add9fc2a450e22732c7e8564aa110ab99c20485a7a10ba37c',
+		);
+	});
+
+	it('matches viem and ethers, digest and signature, on random intents', async () => {
+		const random = seededRandom('burn intents');
+		for (let count = 0; count < 500; count += 1) {
+			const intent = randomIntent(random);
+			const key = hex(random.bytes(32));
+
+			const digest = bytesToHex(burnIntentDigest(intent));
+			expect(digest).toBe(hashTypedData(viemTypedData(intent)));
+			expect(digest).toBe(TypedDataEncoder.hash(DOMAIN, TYPES, intent));
+
+			const signature = signBurnIntent(intent, accountFromKey(key));
+			expect(signature).toBe(await privateKeyToAccount(key).signTypedData(viemTypedData(intent)));
+			expect(signature).toBe(await new Wallet(key).signTypedData(DOMAIN, TYPES, intent));
+		}
+	}, 60_000);
+
+	it('changes with the network, through the addresses it names', () => {
+		const spec = randomIntent(seededRandom('networks')).spec;
+		const on = (name: 'mainnet' | 'testnet') =>
+			bytesToHex(
+				burnIntentDigest({
+					maxBlockHeight: BigInt(1),
+					maxFee: BigInt(1),
+					spec: { ...spec, sourceContract: addressToBytes32(NETWORKS[name].gatewayWallet) },
+				}),
+			);
+		expect(on('mainnet')).not.toBe(on('testnet'));
+	});
+
+	it('pads an address to 32 bytes', () => {
+		const address = NETWORKS.testnet.gatewayWallet;
+		expect(addressToBytes32(address)).toBe(pad(address.toLowerCase() as `0x${string}`));
+		expect(() => addressToBytes32('0x12')).toThrow('Not an address');
+	});
+
+	it('refuses a field that is not 32 bytes', () => {
+		const intent = randomIntent(seededRandom('short'));
+		expect(() =>
+			burnIntentDigest({ ...intent, spec: { ...intent.spec, salt: '0x12' } }),
+		).toThrow('32 bytes');
+	});
+});
