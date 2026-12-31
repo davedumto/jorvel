@@ -11,8 +11,6 @@ n8n community nodes for USDC and EURC payments on [Arc](https://docs.arc.io).
 | Arc Send | Sends USDC or EURC on Arc | Fails with "not built yet" |
 | Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Its connection test reports "not built yet" |
 
-The design is in [docs/technical-doc.md](docs/technical-doc.md). Checked facts and decisions are in [docs/decisions.md](docs/decisions.md).
-
 ## Arc Payment Trigger
 
 Each payment to the watched address starts one run, with the transaction hash, block number, sender, recipient, token, amount, `kind`, explorer link, memo if there is one, and a `paymentKey`.
