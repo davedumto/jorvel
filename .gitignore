@@ -1,0 +1,26 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Secrets: environment files, private keys and wallet files
+.env
+.env.*
+*.env
+*.key
+*.KEY
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.wallet
+*.mnemonic
+*.seed
+*[Ww]allet*.json
+keystore/
+wallets/
+UTC--*
+
+# Operating system files
+.DS_Store

@@ -1,0 +1,63 @@
+{
+	"name": "n8n-nodes-jorvel",
+	"version": "0.1.0",
+	"description": "n8n community nodes for USDC and EURC payments on Arc",
+	"license": "MIT",
+	"homepage": "https://github.com/davedumto/jorvel#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/davedumto/jorvel.git"
+	},
+	"keywords": [
+		"n8n-community-node-package",
+		"arc",
+		"usdc",
+		"eurc",
+		"payments"
+	],
+	"author": {
+		"name": "David Ejere",
+		"email": "ejeredavid2001@gmail.com"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint && eslint -c eslint.gateway.config.mjs src/gateway",
+		"lint:fix": "n8n-node lint --fix && eslint -c eslint.gateway.config.mjs --fix src/gateway",
+		"test": "tsc -p tsconfig.test.json && vitest run",
+		"scan": "npx --yes --ignore-scripts @n8n/scan-community-package@1.9.0 .",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist",
+		"!dist/*.png",
+		"!dist/docs",
+		"!dist/tsconfig.tsbuildinfo"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/ArcAccountApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/ArcPaymentTrigger/ArcPaymentTrigger.node.js",
+			"dist/nodes/ArcSend/ArcSend.node.js",
+			"dist/src/gateway/ArcPayToRun/ArcPayToRun.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "*",
+		"eslint": "9.32.0",
+		"n8n-workflow": "1.120.14",
+		"prettier": "3.6.2",
+		"release-it": "^21.1.0",
+		"typescript": "5.9.2",
+		"vitest": "^4.1.12"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}
