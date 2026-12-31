@@ -56,7 +56,7 @@
 		"@n8n/node-cli": "*",
 		"@noble/curves": "1.9.7",
 		"@noble/hashes": "1.8.0",
-		"@vitest/coverage-v8": "^4.1.12",
+		"@vitest/coverage-v8": "^5.1.2",
 		"@x402/core": "2.35.0",
 		"@x402/evm": "2.35.0",
 		"esbuild": "0.28.2",
