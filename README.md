@@ -2,14 +2,14 @@
 
 n8n community nodes for USDC and EURC payments on [Arc](https://docs.arc.io).
 
-**Status: in development, not published.** Only the Arc Payment Trigger works. Do not rely on any of it for mainnet payments yet.
+**Status: in development, not published.** Only the Arc Payment Trigger and the credential work. Do not rely on any of it for mainnet payments yet.
 
 | Part | What it does or will do | Today |
 | --- | --- | --- |
 | Arc Payment Trigger | Starts a workflow when USDC or EURC arrives on Arc | Works |
 | Arc Pay-to-Run | Charges USDC before a workflow runs | Refuses every request with HTTP 501 |
 | Arc Send | Sends USDC or EURC on Arc | Fails with "not built yet" |
-| Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Its connection test reports "not built yet" |
+| Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Works. Its connection test checks the RPC URL's chain ID, and opens the WebSocket URL if you set one. The test connects directly, not through an HTTP proxy set for n8n |
 
 ## Arc Payment Trigger
 
