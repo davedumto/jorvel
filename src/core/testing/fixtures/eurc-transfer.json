@@ -1,0 +1,31 @@
+{
+	"description": "EURC transfer",
+	"network": "testnet",
+	"source": "eth_getTransactionByHash and eth_getLogs on Arc testnet, recorded 2026-12-31",
+	"transactionHash": "0xd8eefa19b196dbe745432485d3475bfd1f7a6280427dcba7566e53e7e13306b7",
+	"blockNumber": "0x4c670cb",
+	"transaction": {
+		"from": "0xd844ba11f64d23a7481e24474d2f184e350b9b3d",
+		"to": "0x89b50855aa3be2f677cd6303cec089b5f319d72a",
+		"value": "0x0",
+		"input": "0xa9059cbb0000000000000000000000008c7265922029899ec69755c96c7c83363c197e900000000000000000000000000000000000000000000000000000000001312d00"
+	},
+	"logs": [
+		{
+			"address": "0x89b50855aa3be2f677cd6303cec089b5f319d72a",
+			"topics": [
+				"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+				"0x000000000000000000000000d844ba11f64d23a7481e24474d2f184e350b9b3d",
+				"0x0000000000000000000000008c7265922029899ec69755c96c7c83363c197e90"
+			],
+			"data": "0x0000000000000000000000000000000000000000000000000000000001312d00",
+			"blockHash": "0xbd1295956a28f196261344f2ad16dba509bde36c65042c37e8693ea1b635fe8f",
+			"blockNumber": "0x4c670cb",
+			"blockTimestamp": "0x6b357883",
+			"transactionHash": "0xd8eefa19b196dbe745432485d3475bfd1f7a6280427dcba7566e53e7e13306b7",
+			"transactionIndex": "0x0",
+			"logIndex": "0x0",
+			"removed": false
+		}
+	]
+}
