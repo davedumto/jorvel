@@ -73,7 +73,7 @@ CI runs these five steps on Node 20, 22, 24 and 26 for every push and pull reque
 
 `--ignore-scripts` matters on Node 20: n8n's lint plugin depends on `isolated-vm`, which does not compile there, and none of these steps loads it.
 
-`scripts/testnet/send.mjs` sends testnet payments for live runs. It keeps throwaway keys in `~/.jorvel-testnet/`, outside the repo.
+`scripts/testnet/send.mjs` sends testnet payments for live runs, and `scripts/testnet/buyer.mjs` pays a Pay-to-Run webhook with Circle's buyer client, a development dependency that is not in the package. Both keep throwaway keys in `~/.jorvel-testnet/`, outside the repo.
 
 `src/core/`, and in `src/gateway/` everything but the Pay-to-Run node and Arc Send's two operations, must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
 
