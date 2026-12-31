@@ -4,7 +4,7 @@
  */
 import { sameAddress } from '../core/address';
 import { attempt } from '../core/rpc';
-import type { GatewayClient, PaymentTransfer } from './gateway-client';
+import type { GatewayClient, GatewayError, PaymentTransfer } from './gateway-client';
 import { requirementsProblem, X402_VERSION } from './x402';
 import type { PaymentPayload, PaymentRequirements, Resource, SignedPayment } from './x402';
 
@@ -18,6 +18,8 @@ export type PaymentOutcome =
 	| { readonly kind: 'used'; readonly transferId: string; readonly status: string }
 	/** Not charged, and Circle has no record of the signature. The payer may sign again. */
 	| { readonly kind: 'refused'; readonly reason: string }
+	/** Another request is working on this signature right now. Nothing was done here. */
+	| { readonly kind: 'in progress' }
 	/** The lookup before settle failed, so nothing was sent to be charged. */
 	| { readonly kind: 'not checked'; readonly problem: string }
 	/** It may have been charged. The payer must not sign another payment. */
@@ -36,10 +38,34 @@ function reasonOf(error: unknown): string {
 	return (error as Error).message;
 }
 
+/** Whether Gateway may have acted on a request that got this error. A 4xx says it did not. */
+function mayHaveActed(error: unknown): boolean {
+	return (error as GatewayError).refused !== true;
+}
+
+/**
+ * The signatures this process is working on. Circle cannot tell two requests with one signature
+ * apart, so a request whose settle got no answer could take the other's charge for its own. Both
+ * would run the workflow. Requests in other n8n processes are not seen here.
+ */
+const inProgress = new Set<string>();
+
 export async function takePayment(
 	context: PaymentContext,
 	payment: SignedPayment,
 ): Promise<PaymentOutcome> {
+	const { from, nonce } = payment.authorization;
+	const signature = `${context.requirements.network} ${from} ${nonce}`.toLowerCase();
+	if (inProgress.has(signature)) return { kind: 'in progress' };
+	inProgress.add(signature);
+	try {
+		return await takeAlone(context, payment);
+	} finally {
+		inProgress.delete(signature);
+	}
+}
+
+async function takeAlone(context: PaymentContext, payment: SignedPayment): Promise<PaymentOutcome> {
 	const { gateway, requirements, resource } = context;
 	const { authorization } = payment;
 	const payload: PaymentPayload = {
@@ -101,9 +127,12 @@ export async function takePayment(
 	}
 	const after = await lookUp();
 	if (!after.ok) return { kind: 'unclear', problem: reasonOf(after.error) };
-	// This request's own settle may be what Circle recorded: run only on an exact, paid match.
+	// This request's own settle may be what Circle recorded: run only on an exact, paid match. A
+	// record cannot be its own if Gateway refused to act on each try that got an error.
+	const sentIt = mayHaveActed(first.error) || (!second.ok && mayHaveActed(second.error));
 	const own = after.value.find(
 		(transfer) =>
+			sentIt &&
 			sameAddress(transfer.to, requirements.payTo) &&
 			transfer.amount === BigInt(requirements.amount) &&
 			PAID_STATUSES.includes(transfer.status),

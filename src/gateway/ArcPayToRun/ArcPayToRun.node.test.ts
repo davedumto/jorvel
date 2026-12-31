@@ -33,6 +33,8 @@ interface Workflow {
 	id?: string;
 	parameters?: IDataObject;
 	credential?: IDataObject;
+	/** The node as loaded by this process, or by another one. */
+	node?: ArcPayToRun;
 }
 
 interface Request {
@@ -62,7 +64,7 @@ function workflow(gateway: FakeNanopayments, options: Workflow = {}) {
 		getNode: () => ({ name: 'Arc Pay-to-Run', type: 'arcPayToRun', typeVersion: 1 }),
 		getNodeWebhookUrl: () => `https://n8n.example/webhook/${id}/pay`,
 	};
-	const node = new ArcPayToRun();
+	const node = options.node ?? new ArcPayToRun();
 
 	async function call(request: Request = {}) {
 		const written: {
@@ -652,10 +654,36 @@ describe('the failure table: Pay-to-Run', () => {
 	});
 
 	describe('One signature is sent to two workflows at the same instant, with a timeout at that moment', () => {
-		it('can give one extra run for one charge (known limit)', async () => {
+		/** The node as a second n8n process would load it, sharing nothing in memory. */
+		async function anotherProcess() {
+			vi.resetModules();
+			// It reads the same network values as this one.
+			const { NETWORKS: reloaded } = await import('../../core/network');
+			Object.assign(reloaded.testnet, testnet);
+			const loaded = await import('./ArcPayToRun.node');
+			return new loaded.ArcPayToRun();
+		}
+
+		it('runs once in one n8n process: the other request is told to wait', async () => {
 			const gateway = new FakeNanopayments();
 			const first = workflow(gateway, { id: 'first' });
 			const second = workflow(gateway, { id: 'second' });
+			const signature = await first.sign();
+			gateway.settles = ['lost'];
+			const answers = await Promise.all([first.call({ signature }), second.call({ signature })]);
+
+			expect(answers.filter((answer) => answer.run !== undefined)).toHaveLength(1);
+			const [turnedAway] = answers.filter((answer) => answer.run === undefined);
+			expect(turnedAway.status).toBe(409);
+			expect(turnedAway.headers['Retry-After']).toBeDefined();
+			expect(turnedAway.json?.error).toContain('Do not sign a new payment');
+			expect(gateway.transfers).toHaveLength(1);
+		});
+
+		it('can still give one extra run across two n8n processes (known limit)', async () => {
+			const gateway = new FakeNanopayments();
+			const first = workflow(gateway, { id: 'first' });
+			const second = workflow(gateway, { id: 'second', node: await anotherProcess() });
 			const signature = await first.sign();
 			// Both look up before either charge; the second one's settle gets no answer.
 			gateway.settles = ['accept', 'lost'];
@@ -663,6 +691,30 @@ describe('the failure table: Pay-to-Run', () => {
 
 			expect(answers.filter((answer) => answer.run !== undefined)).toHaveLength(2);
 			expect(gateway.transfers).toHaveLength(1);
+		});
+
+		it('does not take another process’s charge for its own after a refused settle', async () => {
+			const gateway = new FakeNanopayments();
+			const first = workflow(gateway, { id: 'first' });
+			const second = workflow(gateway, { id: 'second', node: await anotherProcess() });
+			const signature = await first.sign();
+			// Circle refuses the first request's settle outright, and takes the second's.
+			gateway.settles = [{ status: 429, message: 'Too Many Requests' }, 'accept'];
+			const answers = await Promise.all([first.call({ signature }), second.call({ signature })]);
+
+			expect(answers.filter((answer) => answer.run !== undefined)).toHaveLength(1);
+			expect(answers[0].status).toBe(409);
+			expect(gateway.transfers).toHaveLength(1);
+		});
+
+		it('frees the signature when its request ends, however it ends', async () => {
+			const gateway = new FakeNanopayments();
+			const { call, sign } = workflow(gateway);
+			const signature = await sign();
+			gateway.lookups = ['lost'];
+
+			expect((await call({ signature })).status).toBe(503);
+			expect((await call({ signature })).run).toBeDefined();
 		});
 	});
 });

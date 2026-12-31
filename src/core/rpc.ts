@@ -88,6 +88,11 @@ export class RpcResponseError extends RpcError {
 		method: string,
 		readonly code: number,
 		message: string,
+		/**
+		 * An earlier try of this same request got no answer, so the node may have acted on it before
+		 * it refused this one.
+		 */
+		readonly afterNoAnswer: boolean = false,
 	) {
 		super(`error ${code}: ${message}`, method);
 		this.reason = message;
@@ -155,8 +160,11 @@ export interface RpcClient {
 	getLogs(filter: LogFilter): Promise<RawLog[]>;
 	/** Native USDC, 18 decimals. */
 	getBalance(address: string): Promise<bigint>;
-	/** The number of the address's transactions that are in a block: its next nonce. */
-	getTransactionCount(address: string): Promise<bigint>;
+	/**
+	 * The number of the address's transactions that are in a block: its next nonce. As of the
+	 * latest block when none is given.
+	 */
+	getTransactionCount(address: string, block?: bigint): Promise<bigint>;
 	gasPrice(): Promise<bigint>;
 	maxPriorityFeePerGas(): Promise<bigint>;
 	estimateGas(request: CallRequest): Promise<bigint>;
@@ -272,6 +280,7 @@ export function createRpcClient(options: {
 	async function call(method: string, params: readonly unknown[]): Promise<unknown> {
 		let headAttempts = 0;
 		let backoffAttempts = 0;
+		let unanswered = false;
 
 		/** Waits before the next try, or returns false when the limit is reached. */
 		async function backOff(): Promise<boolean> {
@@ -286,7 +295,10 @@ export function createRpcClient(options: {
 			const id = nextId++;
 			const sent = await attempt(() => transport({ jsonrpc: '2.0', id, method, params }));
 			if (!sent.ok) {
-				if (sent.error instanceof RpcTimeoutError && (await backOff())) continue;
+				if (sent.error instanceof RpcTimeoutError && (await backOff())) {
+					unanswered = true;
+					continue;
+				}
 				throw sent.error;
 			}
 
@@ -305,7 +317,7 @@ export function createRpcClient(options: {
 					continue;
 				}
 				if (code === ERROR_RANGE_TOO_LARGE) throw new RpcRangeTooLargeError(method, message);
-				throw new RpcResponseError(method, code, message);
+				throw new RpcResponseError(method, code, message, unanswered);
 			}
 
 			if (status < 200 || status >= 300) throw new RpcHttpError(method, status);
@@ -324,7 +336,11 @@ export function createRpcClient(options: {
 		chainId: () => quantity('eth_chainId'),
 		blockNumber: () => quantity('eth_blockNumber'),
 		getBalance: (address) => quantity('eth_getBalance', [address, 'latest']),
-		getTransactionCount: (address) => quantity('eth_getTransactionCount', [address, 'latest']),
+		getTransactionCount: (address, block) =>
+			quantity('eth_getTransactionCount', [
+				address,
+				block === undefined ? 'latest' : toQuantity(block),
+			]),
 		gasPrice: () => quantity('eth_gasPrice'),
 		maxPriorityFeePerGas: () => quantity('eth_maxPriorityFeePerGas'),
 		estimateGas: (request) => quantity('eth_estimateGas', [request]),

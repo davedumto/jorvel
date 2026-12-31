@@ -1,7 +1,8 @@
 import { decodeFunctionData, keccak256, parseAbi, parseTransaction, toHex } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { NETWORKS, ZERO_ADDRESS } from './network';
-import { createRpcClient } from './rpc';
+import { createRpcClient, RpcTimeoutError } from './rpc';
+import type { RpcTransport } from './rpc';
 import {
 	DEFAULT_LOOKBACK_HOURS,
 	memoIdOf,
@@ -47,6 +48,22 @@ const asked = (chain: FakeChain, method: string) =>
 	chain.requests.filter((request) => request.method === method);
 const signed = (chain: FakeChain) => [...new Set(chain.broadcasts)];
 const transactionOf = (raw: string) => parseTransaction(raw as `0x02${string}`);
+/** The same sender, reaching its chain through another transport. */
+const through = (context: SendContext, chain: FakeChain, transport: RpcTransport): SendContext => ({
+	...context,
+	client: createRpcClient({ transport, sleep: chain.sleep }),
+});
+/** Another program's transaction takes the wallet's nonce just before each of the next ones. */
+function rivals(chain: FakeChain, times: number): RpcTransport {
+	let left = times;
+	return async (request) => {
+		if (request.method === 'eth_sendRawTransaction' && left > 0) {
+			left -= 1;
+			chain.useNonce(ME);
+		}
+		return await chain.transport(request);
+	};
+}
 /** Raises the price so that a second transaction may replace a waiting one. */
 const raisePrice = (chain: FakeChain) => {
 	chain.gasPrice = BigInt(40) * GWEI;
@@ -385,15 +402,9 @@ describe('never twice in one run', () => {
 		await expect(sendOnce(context)).resolves.toMatchObject({ status: 'unknown' });
 	});
 
-	it('signs again when another transaction took the nonce', async () => {
+	it('signs again when another transaction took the nonce before this one arrived', async () => {
 		const { chain, context } = setup();
-		chain.sends.push('hold');
-		let taken = false;
-		chain.onSleep = () => {
-			if (!taken) chain.useNonce(ME);
-			taken = true;
-		};
-		const result = await sendOnce(context);
+		const result = await sendOnce(through(context, chain, rivals(chain, 1)));
 
 		expect(result.status).toBe('sent');
 		expect(signed(chain).map((raw) => transactionOf(raw).nonce ?? 0)).toEqual([0, 1]);
@@ -402,14 +413,82 @@ describe('never twice in one run', () => {
 
 	it('gives up, having sent nothing, when the nonce keeps being taken', async () => {
 		const { chain, context } = setup();
-		chain.sends.push('hold', 'hold', 'hold');
-		chain.onSleep = () => {
-			if (chain.pending.length > 0) chain.useNonce(ME);
-		};
 
-		await expect(sendOnce(context)).rejects.toThrow('took the nonce 3 times');
+		await expect(sendOnce(through(context, chain, rivals(chain, 3)))).rejects.toThrow(
+			'took the nonce 3 times',
+		);
 		expect(signed(chain)).toHaveLength(3);
 		expect(chain.payments()).toHaveLength(0);
+	});
+
+	it('does not sign again once the network has accepted the payment, whatever took its nonce', async () => {
+		const { chain, context } = setup();
+		chain.sends.push('hold');
+		let taken = false;
+		chain.onSleep = () => {
+			if (!taken) chain.useNonce(ME);
+			taken = true;
+		};
+
+		await expect(sendOnce(context)).resolves.toMatchObject({ status: 'unknown' });
+		expect(signed(chain)).toHaveLength(1);
+		expect(chain.payments()).toHaveLength(0);
+	});
+
+	it('calls it unknown when a try got no answer before the nonce was refused', async () => {
+		const { chain, context } = setup();
+		let sends = 0;
+		const transport: RpcTransport = async (request) => {
+			if (request.method !== 'eth_sendRawTransaction') return await chain.transport(request);
+			sends += 1;
+			if (sends === 1) {
+				chain.sends.push('hold');
+				await chain.transport(request);
+				throw new RpcTimeoutError();
+			}
+			const error = { code: -32003, message: 'nonce too low' };
+			return { status: 200, body: { jsonrpc: '2.0', id: request.id, error } };
+		};
+
+		await expect(sendOnce(through(context, chain, transport))).resolves.toMatchObject({
+			status: 'unknown',
+		});
+		expect(signed(chain)).toHaveLength(1);
+	});
+
+	it('makes two payments that look alike two transactions', async () => {
+		const first = setup();
+		const second = setup();
+		await sendOnce(first.context);
+		await sendOnce(second.context);
+
+		const [one, other] = [first, second].map(({ chain }) => chain.broadcasts[0]);
+		expect(other).not.toBe(one);
+		// The same transfer, followed by 16 bytes the contract does not read.
+		const data = [one, other].map((raw) => transactionOf(raw).data as string);
+		expect(data[0].slice(0, -32)).toBe(data[1].slice(0, -32));
+		expect(data[0]).toHaveLength(2 + 2 * (4 + 32 + 32 + 16));
+		expect(first.chain.held(RECIPIENT).usdc).toBe(USDC(5));
+	});
+
+	it('signs a referenced payment to the same bytes each time, so that it happens once', async () => {
+		const first = setup();
+		const second = setup();
+		await sendOnce(first.context, pay({ reference: 'order-1' }));
+		await sendOnce(second.context, pay({ reference: 'order-1' }));
+
+		expect(second.chain.broadcasts[0]).toBe(first.chain.broadcasts[0]);
+	});
+
+	it('says nothing was sent when the endpoint stays behind the last payment', async () => {
+		const { chain, context } = setup();
+		const run = await startRun(context, [pay(), pay()]);
+		await run.send(pay());
+		chain.failNext('stale', { method: 'eth_getTransactionCount', times: 100 });
+
+		await expect(run.send(pay())).rejects.toThrow('The RPC endpoint is behind');
+		expect(signed(chain)).toHaveLength(1);
+		expect(chain.payments()).toHaveLength(1);
 	});
 
 	it.each([
@@ -564,6 +643,17 @@ describe('never twice across runs', () => {
 		// The window starts at least 24 hours back: 172,800 blocks at half a second each.
 		expect(Number(chain.ranges()[0][0])).toBeLessThanOrEqual(1_000_000 - 172_800);
 		expect(chain.ranges().slice(-1)[0]?.[1]).toBe(BigInt(1_000_000));
+	});
+
+	it('counts the nonce as of the block that it searched up to', async () => {
+		const { chain, context } = setup();
+		await sendOnce(context, refund);
+
+		const [count] = asked(chain, 'eth_getTransactionCount');
+		const searches = asked(chain, 'eth_getLogs');
+		const search = searches[searches.length - 1].params[0] as { toBlock: string };
+		expect(count.params[1]).toBe(search.toBlock);
+		expect(count.params[1]).toMatch(/^0x[0-9a-f]+$/);
 	});
 
 	it('reads only the new blocks before it signs a referenced payment', async () => {

@@ -83,6 +83,16 @@ function turnAway(
 				transferId: outcome.transferId,
 				status: outcome.status,
 			});
+		case 'in progress':
+			return reply(
+				context,
+				409,
+				{
+					error:
+						'This payment signature is being processed by another request. Do not sign a new payment.',
+				},
+				{ 'Retry-After': String(RETRY_AFTER_SECONDS) },
+			);
 		case 'not checked':
 			context.logger.warn(
 				`Arc Pay-to-Run could not check a payment from ${from} (nonce ${nonce}): ${outcome.problem}`,

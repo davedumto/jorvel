@@ -32,6 +32,10 @@ const RECEIPT_POLLS = 30;
 const REBROADCAST_EVERY = 5;
 /** Time for a lagging RPC backend to show a receipt before the nonce is taken to be another's. */
 const REPLACED_RECHECK_MS = 2000;
+/** How often the block is read again while it does not show this wallet's last transaction. */
+const BEHIND_POLLS = 10;
+/** Bytes appended to a payment without a reference. */
+const UNIQUE_BYTES = 16;
 /** How often a payment is signed again because another transaction took its nonce. */
 const MAX_NONCES = 3;
 const NO_MEMO_ID = `0x${'0'.repeat(64)}`;
@@ -118,6 +122,17 @@ export function prepareTransfer(input: TransferInput): Transfer {
 	return { token: input.token, recipient, amount, memo, reference };
 }
 
+/**
+ * Appended to the call data of a payment without a reference. Two payments that look alike, signed
+ * at the same nonce, would otherwise be the same bytes: one transaction that both runs would report
+ * as theirs. The contracts ignore what follows a call's arguments. The bytes only have to differ;
+ * they protect nothing.
+ */
+function uniqueSuffix(): string {
+	const bytes = Uint8Array.from({ length: UNIQUE_BYTES }, () => Math.floor(Math.random() * 256));
+	return bytesToHex(bytes).slice(2);
+}
+
 /** What a payment reference looks like on-chain. */
 export function memoIdOf(reference: string): string {
 	return bytesToHex(keccak_256(utf8ToBytes(reference)));
@@ -141,7 +156,7 @@ export interface SendRun {
 type Broadcast =
 	| { kind: 'accepted' }
 	| { kind: 'unsure' }
-	| { kind: 'nonce-taken'; reason: string }
+	| { kind: 'nonce-taken'; reason: string; neverTaken: boolean }
 	| { kind: 'refused'; reason: string };
 type Waited =
 	{ kind: 'mined'; receipt: TransactionReceipt } | { kind: 'replaced' } | { kind: 'timeout' };
@@ -278,7 +293,7 @@ export async function startRun(
 		const moveTokens = encodeTransfer(transfer.recipient, transfer.amount.units);
 		const usesMemo = transfer.memo !== '' || transfer.reference !== '';
 		const to = usesMemo ? network.memo : token;
-		const data = usesMemo
+		const call = usesMemo
 			? encodeMemoCall({
 					target: token,
 					data: moveTokens,
@@ -286,6 +301,8 @@ export async function startRun(
 					memo: utf8ToBytes(transfer.memo),
 				})
 			: moveTokens;
+		// With a reference the same payment is meant to be the same bytes, so that it happens once.
+		const data = transfer.reference === '' ? `${call}${uniqueSuffix()}` : call;
 
 		const estimate = await client.estimateGas({ from: me, to, data });
 		const gas = (estimate * BigInt(125)) / BigInt(100);
@@ -310,10 +327,10 @@ export async function startRun(
 		if (sent.ok) return { kind: 'accepted' };
 		// A timeout or a broken connection: the transaction may or may not have arrived.
 		if (!(sent.error instanceof RpcResponseError)) return { kind: 'unsure' };
-		const { reason } = sent.error;
+		const { reason, afterNoAnswer } = sent.error;
 		if (/already known|known transaction/i.test(reason)) return { kind: 'accepted' };
 		if (/nonce too low|replacement transaction underpriced|nonce already/i.test(reason)) {
-			return { kind: 'nonce-taken', reason };
+			return { kind: 'nonce-taken', reason, neverTaken: !afterNoAnswer };
 		}
 		return { kind: 'refused', reason };
 	}
@@ -331,18 +348,24 @@ export async function startRun(
 		return !receipt.ok || !transaction.ok || receipt.value !== null || transaction.value !== null;
 	}
 
+	/**
+	 * Waits for the receipt. "replaced" is said only of a transaction the network never took: for
+	 * one it accepted, or may have, a missing receipt proves nothing, because backends lag. Signing
+	 * that payment again could pay twice.
+	 */
 	async function waitFor(
 		signed: SignedTransaction,
 		nonce: bigint,
-		rebroadcast: boolean,
+		{ rebroadcast, neverTaken }: { rebroadcast: boolean; neverTaken: boolean },
 	): Promise<Waited> {
 		let lostSightings = 0;
 		for (let poll = 1; poll <= RECEIPT_POLLS; poll += 1) {
 			const receipt = await receiptOf(signed.hash);
 			if (receipt !== null) return { kind: 'mined', receipt };
-			const count = await attempt(() => client.getTransactionCount(me));
-			if (count.ok && count.value > nonce) {
-				// Some transaction used the nonce. Make sure, twice, that it was not this one.
+			const count = neverTaken ? await attempt(() => client.getTransactionCount(me)) : undefined;
+			if (count?.ok && count.value > nonce) {
+				// Some transaction used the nonce. It can be these same bytes, sent by another run of
+				// a referenced payment, so make sure twice.
 				await sleep(REPLACED_RECHECK_MS);
 				const late = await receiptOf(signed.hash);
 				if (late !== null) return { kind: 'mined', receipt: late };
@@ -358,6 +381,26 @@ export async function startRun(
 			await sleep(RECEIPT_POLL_MS);
 		}
 		return { kind: 'timeout' };
+	}
+
+	/**
+	 * A block, and the nonce as of that block. A reference search up to the block then covers every
+	 * payment that used a lower nonce: a backend that is behind gives an old nonce, which the network
+	 * refuses, and never a new nonce with an old search. It waits for a block that shows at least
+	 * the transactions already known of.
+	 */
+	async function nonceAsOfBlock(atLeast: bigint) {
+		for (let poll = 1; ; poll += 1) {
+			const block = await client.getBlock();
+			const nonce = await client.getTransactionCount(me, block.number);
+			if (nonce >= atLeast) return { block, nonce };
+			if (poll === BEHIND_POLLS) {
+				throw new SendError(
+					"The RPC endpoint is behind: it does not show this wallet's last transaction. Nothing was sent. Try again later.",
+				);
+			}
+			await sleep(RECEIPT_POLL_MS);
+		}
 	}
 
 	async function send(transfer: Transfer): Promise<TransferResult> {
@@ -381,15 +424,13 @@ export async function startRun(
 
 		for (let attemptNumber = 1; attemptNumber <= MAX_NONCES; attemptNumber += 1) {
 			const request = await build(transfer);
-			const count = await client.getTransactionCount(me);
-			const nonce = count > nextNonce ? count : nextNonce;
+			const { block, nonce } = await nonceAsOfBlock(nextNonce);
 
 			// An earlier payment with this reference may have reached a block since the run's search.
-			// The order matters. Read after the count, a payment that used a lower nonce is found
-			// here; one that is still waiting holds this nonce, so only one of the two can happen.
+			// One that used a lower nonce is found here. One that is still waiting holds this nonce,
+			// so only one of the two can happen.
 			if (memoId !== undefined) {
-				const latest = await client.getBlock();
-				await searchMemos([memoId], searchedTo, latest.number);
+				await searchMemos([memoId], searchedTo, block.number);
 				const log = onChain.get(memoId);
 				if (log !== undefined) return earlierTransfer(log);
 			}
@@ -400,11 +441,11 @@ export async function startRun(
 			if (first.kind === 'refused' && !(await mayBeKnown(signed.hash))) {
 				throw new SendError(`The network refused the payment: ${first.reason}. Nothing was sent.`);
 			}
-			const waited = await waitFor(
-				signed,
-				nonce,
-				first.kind === 'accepted' || first.kind === 'unsure',
-			);
+			const neverTaken = first.kind === 'nonce-taken' && first.neverTaken;
+			const waited = await waitFor(signed, nonce, {
+				rebroadcast: first.kind === 'accepted' || first.kind === 'unsure',
+				neverTaken,
+			});
 
 			if (waited.kind === 'mined') {
 				const { receipt } = waited;
@@ -419,7 +460,7 @@ export async function startRun(
 			}
 
 			if (waited.kind === 'timeout') {
-				if (first.kind === 'nonce-taken' && !(await mayBeKnown(signed.hash))) {
+				if (neverTaken && !(await mayBeKnown(signed.hash))) {
 					throw new SendError(
 						'Another transaction from this wallet is still waiting for a block, so this payment was not sent. Try again later.',
 					);
@@ -428,8 +469,8 @@ export async function startRun(
 				return record(memoId, transfer, signed.hash, 'unknown');
 			}
 
-			// Another transaction took the nonce, so this one can never be in a block. Sign again,
-			// after the checks above.
+			// The network refused it and another transaction has its nonce, so it can never be in a
+			// block. Sign again, after the checks above.
 			nextNonce = nonce + ONE;
 		}
 		throw new SendError(

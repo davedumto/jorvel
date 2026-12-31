@@ -41,6 +41,25 @@ function answering(respond: (request: JsonRpcRequest) => TransportResponse) {
 }
 
 describe('typed calls', () => {
+	it('counts transactions as of the latest block, or of the one given', async () => {
+		const { client, chain } = setup();
+		await client.getTransactionCount(`0x${'1'.repeat(40)}`);
+		await client.getTransactionCount(`0x${'1'.repeat(40)}`, n(100));
+
+		expect(chain.requests.map((r) => r.params[1])).toEqual(['latest', '0x64']);
+	});
+
+	it.each([
+		['a timeout, so the node may have acted', 'timeout', true],
+		['a rate limit, which says it did not', 'rate-limited', false],
+	] as const)('tells whether an error came after %s', async (_name, fault, afterNoAnswer) => {
+		const { client, chain } = setup();
+		chain.failNext(fault);
+		chain.failNext('internal-error');
+
+		await expect(client.chainId()).rejects.toMatchObject({ afterNoAnswer });
+	});
+
 	it('reads the chain ID and block number as bigint', async () => {
 		const { client, chain } = setup();
 		await expect(client.chainId()).resolves.toBe(n(NETWORKS.testnet.chainId));
