@@ -55,7 +55,7 @@
 		"n8n-workflow": "1.120.14",
 		"prettier": "3.10.3",
 		"release-it": "^21.1.0",
-		"typescript": "5.9.2",
+		"typescript": "5.9.3",
 		"viem": "^2.58.18",
 		"vitest": "^4.1.12"
 	},
