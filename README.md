@@ -26,6 +26,8 @@ Each payment to the watched address starts one run, with the transaction hash, b
 It sends USDC or EURC, gets a wallet's balances or one transaction, and gets or withdraws the Gateway balance. Sending and withdrawing need the private key in the credential; use a wallet that holds only what you are willing to pay out.
 
 - **Set a Payment Reference on every payment that must not happen twice**, such as an order ID or the `paymentKey` of the payment being refunded. A hash of it goes on-chain, and a later run within the search window (24 hours unless you change it) returns the earlier payment with status `already sent` and signs nothing. Without a reference, running a workflow again, or n8n's Retry On Fail, pays again.
+- To refund a payment, send its `amount6` and `token` to its `sender`. Use `amount6`, not `amount`: a USDC payment can have more decimal places than a send accepts.
+- Expect a payment to take about 10 seconds, plus about 20 seconds once per run for the reference search (measured on testnet).
 - **Check `status`.** `sent` and `already sent` mean the money moved. `unknown` means no receipt came in time: look the hash up with Get Transaction before doing anything else. A run stops paying after an unknown payment, so later items fail with "Not sent".
 - The fee is paid in USDC, including for EURC payments.
 - A recipient on the token's blocklist is refused before anything is signed.
