@@ -22,7 +22,7 @@ import {
 } from '../../src/core/send';
 import type { SendError, Transfer, TransferResult } from '../../src/core/send';
 import { accountFromKey } from '../../src/core/signer';
-import { forEachItem } from '../../src/gateway/items';
+import { addedField, forEachItem } from '../../src/gateway/items';
 
 /** Connects, and refuses an endpoint that is on another network. */
 async function connect(
@@ -68,7 +68,8 @@ async function send(
 				recipient: read('recipient'),
 				amount: read('amount'),
 				memo: fields.memo,
-				reference: fields.paymentReference,
+				reference: addedField(fields, 'paymentReference'),
+				maxFeeGwei: addedField(fields, 'maxFeePerGasGwei'),
 			});
 		});
 		if (!transfer.ok && !context.continueOnFail()) {

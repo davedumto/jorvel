@@ -14,7 +14,7 @@ import { decodeTransfers } from './logs';
 import type { TokenSymbol } from './logs';
 import { addAmounts, amountFromUnits, compareAmounts, formatAmount, parseAmount } from './money';
 import type { Amount } from './money';
-import { EVENTS } from './network';
+import { EVENTS, NETWORKS } from './network';
 import type { Network } from './network';
 import { keccak_256 } from './noble';
 import { attempt, readLogs, RpcResponseError } from './rpc';
@@ -26,6 +26,14 @@ export const MAX_MEMO_BYTES = 1024;
 export const DEFAULT_LOOKBACK_HOURS = 24;
 /** Arc silently drops a transaction that offers less: https://docs.arc.io/arc/references/evm-differences */
 export const MIN_MAX_FEE_PER_GAS = BigInt(20_000_000_000);
+/** The most a payment offers per unit of gas, unless the owner says otherwise. */
+export const DEFAULT_MAX_FEE_GWEI = 200;
+const GWEI = BigInt(1_000_000_000);
+/**
+ * Errors that say nothing about the transaction sent: an internal error and a provider's request
+ * limit. The node may have taken it.
+ */
+const NOT_ABOUT_THE_TRANSACTION = [-32603, -32005];
 
 const RECEIPT_POLL_MS = 1000;
 const RECEIPT_POLLS = 30;
@@ -54,7 +62,16 @@ export class SendError extends Error {
 }
 
 /** A payment the run did not attempt, because an earlier one is not confirmed. */
-export class NotTriedError extends SendError {}
+export class NotTriedError extends SendError {
+	constructor(
+		message: string,
+		/** The unconfirmed transaction in its way. This payment has none of its own. */
+		readonly blockedBy: string,
+	) {
+		super(message);
+		this.name = 'NotTriedError';
+	}
+}
 
 /** A payment as someone typed it. */
 export interface TransferInput {
@@ -63,7 +80,10 @@ export interface TransferInput {
 	/** A decimal string. */
 	readonly amount: unknown;
 	readonly memo?: unknown;
+	/** Undefined for a payment without one. Anything else must not come out empty. */
 	readonly reference?: unknown;
+	/** A whole number of Gwei per gas. Undefined for the default. */
+	readonly maxFeeGwei?: unknown;
 }
 
 /** A payment that passed the checks that need no network. */
@@ -75,6 +95,8 @@ export interface Transfer {
 	readonly amount: Amount;
 	readonly memo: string;
 	readonly reference: string;
+	/** The most to offer per unit of gas, in 18-decimal USDC. */
+	readonly maxFeePerGas: bigint;
 }
 
 export type SendStatus = 'sent' | 'already sent' | 'unknown';
@@ -100,6 +122,27 @@ function optionalText(value: unknown, label: string): string {
 	return String(value);
 }
 
+/** Money sent to one of these is lost. The other network's are refused too, as pasting mistakes. */
+function isArcContract(address: string): boolean {
+	return Object.values(NETWORKS).some(({ usdc, eurc, memo, gatewayWallet, gatewayMinter }) =>
+		[usdc, eurc, memo, gatewayWallet, gatewayMinter].some((contract) =>
+			sameAddress(contract, address),
+		),
+	);
+}
+
+function maxFeeOf(value: unknown): bigint {
+	const gwei = value === undefined ? DEFAULT_MAX_FEE_GWEI : value;
+	const lowest = Number(MIN_MAX_FEE_PER_GAS / GWEI);
+	const number = typeof gwei === 'number' || typeof gwei === 'string' ? Number(gwei) : NaN;
+	if (!Number.isSafeInteger(number) || number < lowest) {
+		throw new SendError(
+			`The maximum fee per gas must be a whole number of Gwei, at least ${lowest}.`,
+		);
+	}
+	return BigInt(number) * GWEI;
+}
+
 export function prepareTransfer(input: TransferInput): Transfer {
 	if (input.token !== 'USDC' && input.token !== 'EURC') {
 		throw new SendError(`Unknown token: "${String(input.token)}". Use USDC or EURC.`);
@@ -107,6 +150,11 @@ export function prepareTransfer(input: TransferInput): Transfer {
 	const recipient = parseAddress(input.recipient, 'recipient');
 	if (isZeroAddress(recipient)) {
 		throw new SendError('The recipient is the zero address, which Arc refuses.');
+	}
+	if (isArcContract(recipient)) {
+		throw new SendError(
+			'The recipient is a token, Memo or Gateway contract on Arc, not a wallet. What is sent there is lost.',
+		);
 	}
 	const amount = parseAmount(
 		typeof input.amount === 'string' ? input.amount.trim() : input.amount,
@@ -119,7 +167,25 @@ export function prepareTransfer(input: TransferInput): Transfer {
 		throw new SendError(`The memo is ${memoBytes} bytes long. The most is ${MAX_MEMO_BYTES}.`);
 	}
 	const reference = optionalText(input.reference, 'payment reference').trim();
-	return { token: input.token, recipient, amount, memo, reference };
+	if (input.reference !== undefined && reference === '') {
+		throw new SendError(
+			'The payment reference is empty, so nothing would stop this payment being made twice. Give it a value, or remove the field to send without one.',
+		);
+	}
+	const maxFeePerGas = maxFeeOf(input.maxFeeGwei);
+	return { token: input.token, recipient, amount, memo, reference, maxFeePerGas };
+}
+
+/** An earlier payment with the same reference stands for this one only if it is the same payment. */
+function sameAs(transfer: Transfer, earlier: TransferResult): TransferResult {
+	const same =
+		earlier.token === transfer.token &&
+		earlier.amount === formatAmount(transfer.amount) &&
+		sameAddress(earlier.recipient, transfer.recipient);
+	if (same) return earlier;
+	throw new SendError(
+		`This payment reference was already used for another payment: ${earlier.amount} ${earlier.token} to ${earlier.recipient} (${earlier.transactionHash}). Nothing was sent. Use a new reference.`,
+	);
 }
 
 /**
@@ -156,7 +222,7 @@ export interface SendRun {
 type Broadcast =
 	| { kind: 'accepted' }
 	| { kind: 'unsure' }
-	| { kind: 'nonce-taken'; reason: string; neverTaken: boolean }
+	| { kind: 'nonce-taken' }
 	| { kind: 'refused'; reason: string };
 type Waited =
 	{ kind: 'mined'; receipt: TransactionReceipt } | { kind: 'replaced' } | { kind: 'timeout' };
@@ -212,7 +278,7 @@ export async function startRun(
 		formatAmount(amountFromUnits(receipt.gasUsed * receipt.gasPrice, 18));
 
 	/** Describes the payment that already carries a reference. It signs nothing. */
-	async function earlierTransfer(log: RawLog): Promise<TransferResult> {
+	async function earlierTransfer(log: RawLog, transfer: Transfer): Promise<TransferResult> {
 		const hash = log.transactionHash.toLowerCase();
 		let receipt = await client.getTransactionReceipt(hash);
 		for (let retry = 0; receipt === null && retry < 3; retry += 1) {
@@ -225,16 +291,22 @@ export async function startRun(
 				hash,
 			);
 		}
-		const [moved] = decodeTransfers(receipt.logs, network).filter((transfer) =>
-			sameAddress(transfer.sender, me),
+		const mine = decodeTransfers(receipt.logs, network).filter((entry) =>
+			sameAddress(entry.sender, me),
 		);
+		// The one this payment is, or else any of them, to say what the reference was used for.
+		const moved =
+			mine.find(
+				(entry) =>
+					entry.token === transfer.token && sameAddress(entry.recipient, transfer.recipient),
+			) ?? mine[0];
 		if (moved === undefined) {
 			throw new SendError(
 				`A transaction from this wallet already carries this payment reference but moved no USDC or EURC: ${hash}. Nothing was sent.`,
 				hash,
 			);
 		}
-		return {
+		return sameAs(transfer, {
 			status: 'already sent',
 			transactionHash: hash,
 			blockNumber: Number(receipt.blockNumber),
@@ -243,7 +315,7 @@ export async function startRun(
 			token: moved.token,
 			amount: formatAmount(moved.amount),
 			recipient: parseAddress(moved.recipient),
-		};
+		});
 	}
 
 	async function refuseBlockedRecipient(transfer: Transfer, token: string): Promise<void> {
@@ -308,6 +380,13 @@ export async function startRun(
 		const gas = (estimate * BigInt(125)) / BigInt(100);
 		const doubled = (await client.gasPrice()) * BigInt(2);
 		const maxFeePerGas = doubled > MIN_MAX_FEE_PER_GAS ? doubled : MIN_MAX_FEE_PER_GAS;
+		if (maxFeePerGas > transfer.maxFeePerGas) {
+			// Rounded up, so that the figure shown is above the maximum shown.
+			const asked = (maxFeePerGas + GWEI - ONE) / GWEI;
+			throw new SendError(
+				`The fee would be ${asked} Gwei per gas, above the maximum of ${transfer.maxFeePerGas / GWEI} Gwei. Nothing was sent.`,
+			);
+		}
 		const priority = await client.maxPriorityFeePerGas();
 		await checkBalances(transfer, token, gas * maxFeePerGas);
 
@@ -327,10 +406,11 @@ export async function startRun(
 		if (sent.ok) return { kind: 'accepted' };
 		// A timeout or a broken connection: the transaction may or may not have arrived.
 		if (!(sent.error instanceof RpcResponseError)) return { kind: 'unsure' };
-		const { reason, afterNoAnswer } = sent.error;
+		const { code, reason, mayHaveActed } = sent.error;
 		if (/already known|known transaction/i.test(reason)) return { kind: 'accepted' };
+		if (mayHaveActed || NOT_ABOUT_THE_TRANSACTION.includes(code)) return { kind: 'unsure' };
 		if (/nonce too low|replacement transaction underpriced|nonce already/i.test(reason)) {
-			return { kind: 'nonce-taken', reason, neverTaken: !afterNoAnswer };
+			return { kind: 'nonce-taken' };
 		}
 		return { kind: 'refused', reason };
 	}
@@ -349,20 +429,21 @@ export async function startRun(
 	}
 
 	/**
-	 * Waits for the receipt. "replaced" is said only of a transaction the network never took: for
-	 * one it accepted, or may have, a missing receipt proves nothing, because backends lag. Signing
-	 * that payment again could pay twice.
+	 * Waits for the receipt. "replaced" is looked for only where signing again is safe: the node
+	 * said another transaction has the nonce, and the payment has a reference to search for. Else a
+	 * missing receipt proves nothing, because backends lag and a provider can pass a transaction on
+	 * by itself. Signing that payment again could pay twice.
 	 */
 	async function waitFor(
 		signed: SignedTransaction,
 		nonce: bigint,
-		{ rebroadcast, neverTaken }: { rebroadcast: boolean; neverTaken: boolean },
+		{ rebroadcast, mayReplace }: { rebroadcast: boolean; mayReplace: boolean },
 	): Promise<Waited> {
 		let lostSightings = 0;
 		for (let poll = 1; poll <= RECEIPT_POLLS; poll += 1) {
 			const receipt = await receiptOf(signed.hash);
 			if (receipt !== null) return { kind: 'mined', receipt };
-			const count = neverTaken ? await attempt(() => client.getTransactionCount(me)) : undefined;
+			const count = mayReplace ? await attempt(() => client.getTransactionCount(me)) : undefined;
 			if (count?.ok && count.value > nonce) {
 				// Some transaction used the nonce. It can be these same bytes, sent by another run of
 				// a referenced payment, so make sure twice.
@@ -410,10 +491,10 @@ export async function startRun(
 			if (earlier !== undefined) {
 				// An unconfirmed payment stays unknown: it cannot be called sent.
 				const status = earlier.status === 'unknown' ? earlier.status : 'already sent';
-				return { ...earlier, status };
+				return sameAs(transfer, { ...earlier, status });
 			}
 			const log = onChain.get(memoId);
-			if (log !== undefined) return earlierTransfer(log);
+			if (log !== undefined) return earlierTransfer(log, transfer);
 		}
 		if (unconfirmed !== undefined) {
 			throw new NotTriedError(
@@ -432,19 +513,23 @@ export async function startRun(
 			if (memoId !== undefined) {
 				await searchMemos([memoId], searchedTo, block.number);
 				const log = onChain.get(memoId);
-				if (log !== undefined) return earlierTransfer(log);
+				if (log !== undefined) return earlierTransfer(log, transfer);
 			}
 
 			const signed = signTransaction({ ...request, nonce }, account);
+			// A referenced payment is the same bytes each time. If the node has them already, an
+			// earlier run sent this payment, though its block was not in view above.
+			const known =
+				memoId === undefined ? undefined : await attempt(() => client.getTransaction(signed.hash));
+			const sentBefore = known !== undefined && known.ok && known.value !== null;
 
 			const first = await broadcast(signed);
 			if (first.kind === 'refused' && !(await mayBeKnown(signed.hash))) {
 				throw new SendError(`The network refused the payment: ${first.reason}. Nothing was sent.`);
 			}
-			const neverTaken = first.kind === 'nonce-taken' && first.neverTaken;
 			const waited = await waitFor(signed, nonce, {
 				rebroadcast: first.kind === 'accepted' || first.kind === 'unsure',
-				neverTaken,
+				mayReplace: first.kind === 'nonce-taken' && memoId !== undefined,
 			});
 
 			if (waited.kind === 'mined') {
@@ -456,21 +541,17 @@ export async function startRun(
 						signed.hash,
 					);
 				}
-				return record(memoId, transfer, signed.hash, 'sent', receipt);
+				const status = sentBefore ? 'already sent' : 'sent';
+				return record(memoId, transfer, signed.hash, status, receipt);
 			}
 
 			if (waited.kind === 'timeout') {
-				if (neverTaken && !(await mayBeKnown(signed.hash))) {
-					throw new SendError(
-						'Another transaction from this wallet is still waiting for a block, so this payment was not sent. Try again later.',
-					);
-				}
 				unconfirmed = signed.hash;
 				return record(memoId, transfer, signed.hash, 'unknown');
 			}
 
-			// The network refused it and another transaction has its nonce, so it can never be in a
-			// block. Sign again, after the checks above.
+			// The node refused it and another transaction has its nonce. Sign again, after the checks
+			// above: the reference is searched for up to a block that includes that transaction.
 			nextNonce = nonce + ONE;
 		}
 		throw new SendError(

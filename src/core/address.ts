@@ -12,9 +12,14 @@ export class AddressError extends Error {
 	}
 }
 
+/*
+ * No message here repeats the value. What is typed where an address belongs can be a private key,
+ * and n8n shows and logs error messages.
+ */
+
 /** Writes an address with its checksum capitals. */
 export function toChecksumAddress(address: string): string {
-	if (!ADDRESS.test(address)) throw new AddressError(`Not an address: "${address}".`);
+	if (!ADDRESS.test(address)) throw new AddressError('Not an address.');
 	const lower = address.slice(2).toLowerCase();
 	const digest = bytesToHex(keccak_256(utf8ToBytes(lower))).slice(2);
 	let checksummed = '0x';
@@ -32,14 +37,16 @@ export function parseAddress(value: unknown, label = 'address'): string {
 	const text = typeof value === 'string' ? value.trim() : '';
 	if (text === '') throw new AddressError(`The ${label} is empty.`);
 	if (!ADDRESS.test(text)) {
-		throw new AddressError(`The ${label} is not an Arc address: "${text}".`);
+		throw new AddressError(
+			`The ${label} is not an Arc address: it must be 0x followed by 40 hexadecimal characters.`,
+		);
 	}
 	const digits = text.slice(2);
 	const mixedCase = digits !== digits.toLowerCase() && digits !== digits.toUpperCase();
 	const checksummed = toChecksumAddress(text);
 	if (mixedCase && `0x${digits}` !== checksummed) {
 		throw new AddressError(
-			`The ${label} has wrong capital letters, so one of its characters is likely mistyped: "${text}".`,
+			`The ${label} has wrong capital letters, so one of its characters is likely mistyped.`,
 		);
 	}
 	return checksummed;

@@ -89,10 +89,10 @@ export class RpcResponseError extends RpcError {
 		readonly code: number,
 		message: string,
 		/**
-		 * An earlier try of this same request got no answer, so the node may have acted on it before
-		 * it refused this one.
+		 * The request may have been acted on although this is an error: an earlier try of it got no
+		 * answer, or a server error came back with it, as from a proxy that gave up.
 		 */
-		readonly afterNoAnswer: boolean = false,
+		readonly mayHaveActed: boolean = false,
 	) {
 		super(`error ${code}: ${message}`, method);
 		this.reason = message;
@@ -317,7 +317,7 @@ export function createRpcClient(options: {
 					continue;
 				}
 				if (code === ERROR_RANGE_TOO_LARGE) throw new RpcRangeTooLargeError(method, message);
-				throw new RpcResponseError(method, code, message, unanswered);
+				throw new RpcResponseError(method, code, message, unanswered || status >= 500);
 			}
 
 			if (status < 200 || status >= 300) throw new RpcHttpError(method, status);

@@ -53,6 +53,7 @@ export interface WithdrawalInput {
 	readonly amount: unknown;
 	/** Empty means the default. */
 	readonly maxFee?: unknown;
+	/** Undefined for a withdrawal without one. Anything else must not come out empty. */
 	readonly reference?: unknown;
 }
 
@@ -86,15 +87,27 @@ function positive(value: unknown, what: string): Amount {
 }
 
 export function prepareWithdrawal(input: WithdrawalInput): Withdrawal {
-	const { reference = '', maxFee = '' } = input;
-	if (typeof reference !== 'string' && typeof reference !== 'number') {
-		throw new GatewayError('The reference must be text.', true);
-	}
+	const { maxFee = '' } = input;
 	return {
 		amount: positive(input.amount, 'amount'),
 		maxFee: positive(maxFee === '' ? DEFAULT_MAX_FEE : maxFee, 'maximum fee'),
-		reference: String(reference).trim(),
+		reference: referenceOf(input.reference),
 	};
+}
+
+function referenceOf(value: unknown): string {
+	if (value === undefined) return '';
+	if (typeof value !== 'string' && typeof value !== 'number') {
+		throw new GatewayError('The reference must be text.', true);
+	}
+	const reference = String(value).trim();
+	if (reference === '') {
+		throw new GatewayError(
+			'The reference is empty, so nothing would stop this withdrawal being made twice. Give it a value, or remove the field to withdraw without one.',
+			true,
+		);
+	}
+	return reference;
 }
 
 function specFor(context: WithdrawContext, { amount, reference }: Withdrawal): TransferSpec {

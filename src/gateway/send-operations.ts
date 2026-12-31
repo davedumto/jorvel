@@ -15,7 +15,7 @@ import { formatAmount } from '../core/money';
 import { attempt, createRpcClient } from '../core/rpc';
 import { accountFromKey } from '../core/signer';
 import { createGatewayClient } from './gateway-client';
-import { forEachItem } from './items';
+import { addedField, forEachItem } from './items';
 import { DEFAULT_MAX_FEE, prepareWithdrawal, withdraw } from './withdraw';
 
 export const GET_GATEWAY_BALANCE = 'getGatewayBalance';
@@ -117,7 +117,7 @@ export async function runGatewayOperation(
 			const withdrawal = prepareWithdrawal({
 				amount: context.getNodeParameter('withdrawAmount', itemIndex),
 				maxFee: fields.maxFee,
-				reference: fields.reference,
+				reference: addedField(fields, 'reference'),
 			});
 			const result = await withdraw(
 				{ ...ready.value, gateway, client, network, sleep },

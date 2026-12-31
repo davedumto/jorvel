@@ -100,6 +100,15 @@ export class ArcSend implements INodeType {
 				displayOptions: { show: { operation: ['send'] } },
 				options: [
 					{
+						displayName: 'Maximum Fee Per Gas (Gwei)',
+						name: 'maxFeePerGasGwei',
+						type: 'number',
+						typeOptions: { minValue: 20 },
+						default: 200,
+						description:
+							'The most to offer for gas, in billionths of a USDC. Nothing is sent when the network asks more. A transfer uses about 100,000 gas.',
+					},
+					{
 						displayName: 'Memo',
 						name: 'memo',
 						type: 'string',

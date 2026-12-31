@@ -197,7 +197,7 @@ describe('what a payment may be', () => {
 		expect(pay({ amount: ' 0.000001 ' }).amount.units).toBe(BigInt(1));
 		expect(pay({ memo: 'a'.repeat(1024) }).memo).toHaveLength(1024);
 		expect(pay({ memo: null, reference: 42 })).toMatchObject({ memo: '', reference: '42' });
-		expect(pay({ memo: undefined, reference: '   ' })).toMatchObject({ reference: '' });
+		expect(pay({ memo: undefined, reference: undefined })).toMatchObject({ reference: '' });
 	});
 });
 
@@ -415,9 +415,10 @@ describe('never twice in one run', () => {
 		await expect(sendOnce(context)).resolves.toMatchObject({ status: 'unknown' });
 	});
 
-	it('signs again when another transaction took the nonce before this one arrived', async () => {
+	it('signs a referenced payment again when another transaction took its nonce', async () => {
 		const { chain, context } = setup();
-		const result = await sendOnce(through(context, chain, rivals(chain, 1)));
+		const transfer = pay({ reference: 'order-1' });
+		const result = await sendOnce(through(context, chain, rivals(chain, 1)), transfer);
 
 		expect(result.status).toBe('sent');
 		expect(signed(chain).map((raw) => transactionOf(raw).nonce ?? 0)).toEqual([0, 1]);
@@ -426,12 +427,22 @@ describe('never twice in one run', () => {
 
 	it('gives up, having sent nothing, when the nonce keeps being taken', async () => {
 		const { chain, context } = setup();
+		const sender = through(context, chain, rivals(chain, 3));
 
-		await expect(sendOnce(through(context, chain, rivals(chain, 3)))).rejects.toThrow(
+		await expect(sendOnce(sender, pay({ reference: 'order-1' }))).rejects.toThrow(
 			'took the nonce 3 times',
 		);
 		expect(signed(chain)).toHaveLength(3);
 		expect(chain.payments()).toHaveLength(0);
+	});
+
+	it('never signs a payment without a reference again, having nothing to search for', async () => {
+		const { chain, context } = setup();
+
+		await expect(sendOnce(through(context, chain, rivals(chain, 1)))).resolves.toMatchObject({
+			status: 'unknown',
+		});
+		expect(signed(chain)).toHaveLength(1);
 	});
 
 	it('does not sign again once the network has accepted the payment, whatever took its nonce', async () => {
@@ -509,14 +520,21 @@ describe('never twice in one run', () => {
 		['the receipt', ['eth_getTransactionReceipt', 'eth_getTransactionReceipt']],
 		[
 			'the receipt and the transaction',
-			['eth_getTransactionReceipt', 'eth_getTransactionReceipt', 'eth_getTransactionByHash'],
+			// The first read of the transaction is the one made before the broadcast.
+			[
+				'eth_getTransactionReceipt',
+				'eth_getTransactionReceipt',
+				'eth_getTransactionByHash',
+				'eth_getTransactionByHash',
+			],
 		],
 	])('does not sign again when %s lags behind the count', async (_name, lagging) => {
 		const { chain, context } = setup();
 		for (const method of lagging) chain.failNext('missing', { method });
 
 		const sender = through(context, chain, resentByProvider(chain));
-		await expect(sendOnce(sender)).resolves.toMatchObject({ status: 'sent' });
+		const transfer = pay({ reference: 'order-1' });
+		await expect(sendOnce(sender, transfer)).resolves.toMatchObject({ status: 'sent' });
 		expect(signed(chain)).toHaveLength(1);
 		expect(chain.payments()).toHaveLength(1);
 	});
@@ -526,10 +544,12 @@ describe('never twice in one run', () => {
 		for (const method of ['eth_getTransactionReceipt', 'eth_getTransactionReceipt']) {
 			chain.failNext('missing', { method });
 		}
-		chain.failNext('internal-error', { method: 'eth_getTransactionByHash' });
+		// The first is the read made before the broadcast.
+		chain.failNext('internal-error', { method: 'eth_getTransactionByHash', times: 2 });
 
 		const sender = through(context, chain, resentByProvider(chain));
-		await expect(sendOnce(sender)).resolves.toMatchObject({ status: 'sent' });
+		const transfer = pay({ reference: 'order-1' });
+		await expect(sendOnce(sender, transfer)).resolves.toMatchObject({ status: 'sent' });
 		expect(signed(chain)).toHaveLength(1);
 	});
 
@@ -568,14 +588,14 @@ describe('never twice in one run', () => {
 		expect(chain.payments()).toHaveLength(1);
 	});
 
-	it('says nothing was sent when another payment is still waiting for a block', async () => {
+	it('calls a payment unknown while another from the wallet holds its nonce', async () => {
 		const { chain, context } = setup();
 		chain.sends.push('hold');
 		await sendOnce(context);
 
-		await expect(sendOnce(context, pay({ recipient: OTHER }))).rejects.toThrow(
-			'still waiting for a block, so this payment was not sent',
-		);
+		await expect(sendOnce(context, pay({ recipient: OTHER }))).resolves.toMatchObject({
+			status: 'unknown',
+		});
 		expect(chain.payments()).toHaveLength(0);
 	});
 });
@@ -731,13 +751,14 @@ describe('never twice across runs', () => {
 		expect(chain.payments()).toHaveLength(2);
 	});
 
-	it('returns what was really sent when the amount differs now', async () => {
-		const { context } = setup();
+	it('fails, saying what was really sent, when the amount differs now', async () => {
+		const { chain, context } = setup();
 		await sendOnce(context, refund);
 
 		await expect(
 			sendOnce(context, pay({ reference: 'refund-9', amount: '7', recipient: OTHER })),
-		).resolves.toMatchObject({ status: 'already sent', amount: '5', recipient: RECIPIENT });
+		).rejects.toThrow(`already used for another payment: 5 USDC to ${RECIPIENT}`);
+		expect(chain.payments()).toHaveLength(1);
 	});
 
 	it('does not count another wallet’s use of the same reference', async () => {

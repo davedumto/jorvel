@@ -52,13 +52,30 @@ describe('typed calls', () => {
 	it.each([
 		['a timeout, so the node may have acted', 'timeout', true],
 		['a rate limit, which says it did not', 'rate-limited', false],
-	] as const)('tells whether an error came after %s', async (_name, fault, afterNoAnswer) => {
+	] as const)('tells whether an error came after %s', async (_name, fault, mayHaveActed) => {
 		const { client, chain } = setup();
 		chain.failNext(fault);
 		chain.failNext('internal-error');
 
-		await expect(client.chainId()).rejects.toMatchObject({ afterNoAnswer });
+		await expect(client.chainId()).rejects.toMatchObject({ mayHaveActed });
 	});
+
+	it.each([
+		[200, false],
+		[400, false],
+		[500, true],
+		[504, true],
+	])(
+		'takes an error with status %i to mean it may have acted: %s',
+		async (status, mayHaveActed) => {
+			const client = answering((request) => ({
+				status,
+				body: { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'no' } },
+			}));
+
+			await expect(client.sendRawTransaction('0x02')).rejects.toMatchObject({ mayHaveActed });
+		},
+	);
 
 	it('reads the chain ID and block number as bigint', async () => {
 		const { client, chain } = setup();
