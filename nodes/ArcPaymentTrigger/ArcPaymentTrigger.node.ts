@@ -16,7 +16,14 @@ import type { SocketLike } from './PaymentMonitor';
 import { preparePosition } from './position';
 import { readSettings } from './settings';
 import type { TriggerSettings } from './settings';
+import { socketProblem } from './socketProblem';
 import { findTestPayment } from './testEvent';
+
+/**
+ * The activations a person asked for. The others, such as after a restart, must not stop a
+ * workflow that was running.
+ */
+const USER_ACTIVATIONS: readonly string[] = ['activate', 'create', 'update'];
 
 /** The workflow item: the payment record, with the memo as text when it is valid UTF-8. */
 function toItem(payment: PaymentRecord): IDataObject {
@@ -200,6 +207,31 @@ export class ArcPaymentTrigger implements INodeType {
 			};
 		}
 
+		let createSocket =
+			typeof WebSocket === 'undefined'
+				? undefined
+				: (url: string) => new WebSocket(url) as unknown as SocketLike;
+		if (createSocket === undefined && !settings.compatibilityMode) {
+			this.logger.warn(
+				'Arc Payment Trigger uses compatibility mode: this Node.js has no built-in WebSocket client.',
+			);
+		}
+		if (createSocket !== undefined && !settings.compatibilityMode) {
+			const problem = await socketProblem(createSocket, settings.wsUrl, sleep);
+			if (problem !== undefined) {
+				if (USER_ACTIVATIONS.includes(this.getActivationMode())) {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Could not open the WebSocket URL: ${problem}. Check the URL, or turn on Compatibility Mode in the node's options to check once a minute over HTTP instead.`,
+					);
+				}
+				this.logger.warn(
+					`Arc Payment Trigger could not open the WebSocket URL: ${problem}. It uses compatibility mode until the workflow is activated again.`,
+				);
+				createSocket = undefined;
+			}
+		}
+
 		const state = this.getWorkflowStaticData('node');
 		const latest = await attempt(() => client.blockNumber());
 		if (!latest.ok) throw failure(latest.error);
@@ -213,17 +245,9 @@ export class ArcPaymentTrigger implements INodeType {
 			emit,
 			sleep,
 			now: () => Date.now(),
-			createSocket:
-				typeof WebSocket === 'undefined'
-					? undefined
-					: (url) => new WebSocket(url) as unknown as SocketLike,
+			createSocket,
 			warn: (message) => this.logger.warn(message),
 		});
-		if (!monitor.live && !settings.compatibilityMode) {
-			this.logger.warn(
-				'Arc Payment Trigger uses compatibility mode: this Node.js has no built-in WebSocket client.',
-			);
-		}
 		monitor.start();
 
 		return { closeFunction: async () => monitor.stop() };

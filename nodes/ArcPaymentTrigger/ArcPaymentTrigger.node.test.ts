@@ -14,6 +14,7 @@ function context(
 		chain?: FakeChain;
 		parameters?: IDataObject;
 		mode?: string;
+		activation?: string;
 		state?: IDataObject;
 	} = {},
 ) {
@@ -34,6 +35,7 @@ function context(
 		getNodeParameter: (name: string, fallback?: unknown) => parameters[name] ?? fallback,
 		getNode: () => ({ name: 'Arc Payment Trigger', type: 'arcPaymentTrigger' }),
 		getMode: () => options.mode ?? 'trigger',
+		getActivationMode: () => options.activation ?? 'activate',
 		getWorkflowStaticData: () => state,
 		logger: { warn: (message: string) => warnings.push(message) },
 		emit: (data: INodeExecutionData[][]) => emitted.push(...data[0].map((item) => item.json)),
@@ -51,9 +53,16 @@ function context(
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.useRealTimers();
 });
 
-function stubSockets(): FakeSocket[] {
+type Opening = 'open' | 'error' | 'close' | 'silent';
+
+/**
+ * Activation tries the URL with one socket before the monitor opens its own. `first` says what
+ * that trial socket does; the monitor's sockets do only what a test tells them to.
+ */
+function stubSockets(first: Opening = 'open'): FakeSocket[] {
 	const sockets: FakeSocket[] = [];
 	vi.stubGlobal(
 		'WebSocket',
@@ -61,6 +70,8 @@ function stubSockets(): FakeSocket[] {
 			constructor(url: string) {
 				super(url);
 				sockets.push(this);
+				if (sockets.length > 1 || first === 'silent') return;
+				void Promise.resolve().then(() => this[`on${first}`]?.());
 			}
 		},
 	);
@@ -73,9 +84,11 @@ describe('activation', () => {
 		const { start, state } = context();
 		const response = await start();
 		expect(state).toMatchObject({ block: 100, network: 'testnet', address: WATCHED });
-		expect(sockets[0].url).toBe(network.wsUrl);
-		await response.closeFunction?.();
+		expect(sockets.map((socket) => socket.url)).toEqual([network.wsUrl, network.wsUrl]);
 		expect(sockets[0].closed).toBe(true);
+		expect(sockets[1].closed).toBe(false);
+		await response.closeFunction?.();
+		expect(sockets[1].closed).toBe(true);
 	});
 
 	it('uses compatibility mode by itself when there is no global WebSocket', async () => {
@@ -90,7 +103,7 @@ describe('activation', () => {
 		const sockets = stubSockets();
 		const { start, warnings } = context();
 		const response = await start();
-		sockets[0].drop();
+		sockets[1].drop();
 		expect(warnings).toEqual([expect.stringContaining('reconnects')]);
 		await response.closeFunction?.();
 	});
@@ -136,6 +149,82 @@ describe('activation', () => {
 		const { description } = new ArcPaymentTrigger();
 		expect(description.description).toContain('one Arc Payment Trigger per workflow');
 		expect(description.properties[0]).toMatchObject({ type: 'notice' });
+	});
+});
+
+describe('WebSocket cannot open at activation', () => {
+	const PROBLEMS = [
+		['error', 'the connection failed'],
+		['close', 'the connection closed'],
+	] as const;
+
+	it.each(['activate', 'create', 'update'])(
+		'fails when the user activates the workflow (%s)',
+		async (activation) => {
+			const sockets = stubSockets('error');
+			const { start, state } = context({ activation });
+			await expect(start()).rejects.toMatchObject({
+				name: 'NodeOperationError',
+				message: expect.stringMatching(/connection failed.*Compatibility Mode/),
+			});
+			expect(state).toEqual({});
+			expect(sockets).toHaveLength(1);
+			expect(sockets[0].closed).toBe(true);
+		},
+	);
+
+	it.each(PROBLEMS)('says why: %s', async (opening, problem) => {
+		stubSockets(opening);
+		await expect(context().start()).rejects.toThrow(problem);
+	});
+
+	it('gives up after 10 seconds of silence', async () => {
+		vi.useFakeTimers();
+		const sockets = stubSockets('silent');
+		const failed = expect(context().start()).rejects.toThrow('no answer in 10 seconds');
+		await vi.advanceTimersByTimeAsync(10_000);
+		await failed;
+		expect(sockets[0].closed).toBe(true);
+	});
+
+	it('fails when the URL cannot be used at all', async () => {
+		vi.stubGlobal(
+			'WebSocket',
+			class {
+				constructor() {
+					throw new Error('Invalid URL');
+				}
+			},
+		);
+		await expect(context().start()).rejects.toThrow('Invalid URL');
+	});
+
+	it.each(['init', 'leadershipChange'])(
+		'warns and delivers over HTTP after a restart (%s)',
+		async (activation) => {
+			vi.useFakeTimers();
+			const sockets = stubSockets('error');
+			const chain = new FakeChain({ head: BigInt(100) });
+			const { start, warnings, emitted } = context({ chain, activation });
+			const response = await start();
+			expect(warnings).toEqual([expect.stringContaining('uses compatibility mode')]);
+
+			chain.head = BigInt(101);
+			chain.logs.push(payment(101));
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(emitted).toMatchObject([{ blockNumber: 101 }]);
+			// Only the trial: compatibility mode opens no socket of its own.
+			expect(sockets).toHaveLength(1);
+			await response.closeFunction?.();
+		},
+	);
+
+	it('is not tried when compatibility mode was chosen', async () => {
+		const sockets = stubSockets('error');
+		const { start } = context({ parameters: { options: { compatibilityMode: true } } });
+		const response = await start();
+		expect(sockets).toEqual([]);
+		await response.closeFunction?.();
 	});
 });
 

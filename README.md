@@ -19,7 +19,7 @@ Each payment to the watched address starts one run, with the transaction hash, b
 - **Record `paymentKey`** if your workflow must act only once. "Replay from block" delivers payments again with the same key.
 - **A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded.** Replay from block recovers it.
 - Renaming the node, or changing the network or watched address, starts again from the latest block.
-- **A WebSocket URL that cannot open does not stop activation.** The trigger warns in n8n's log, keeps reconnecting and checks once a minute, so payments can arrive a minute late. The WebSocket connection does not use a proxy set for n8n, so the same happens where a proxy is required.
+- **Publishing or activating fails if the WebSocket URL cannot open.** Check the URL, or turn on Compatibility Mode to check once a minute over HTTP. The WebSocket connection does not use a proxy set for n8n, so behind a required proxy you need that mode. After a restart an unreachable socket does not stop the workflow: the trigger warns in n8n's log and checks once a minute until you activate it again.
 
 ## Example workflows
 
@@ -27,7 +27,9 @@ Each payment to the watched address starts one run, with the transaction hash, b
 
 They use the Data Table node, which needs **n8n 1.113.0 or later** (1.110 to 1.112 have it only with `N8N_ENABLED_MODULES=data-table`).
 
-Limit: two payments of the same order amount that arrive within the same moment can both be matched to one order before it is marked paid.
+The payment workflow marks an order paid before it delivers, and only while the order is open. If two payments for one order arrive at the same moment, the second reaches the "already paid" alert. If your delivery fails, retry that run from the failed step.
+
+**On n8n 1.x with SQLite, set `DB_SQLITE_POOL_SIZE=4`.** With the default setting n8n's Data Table cannot make that claim in one step: in a test with two payments sent at the same moment, 14 of 20 orders were delivered twice. n8n 3.8.4 delivered none twice.
 
 ## Development
 
