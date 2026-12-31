@@ -27,12 +27,15 @@ A webhook trigger that charges USDC for each run, through [Circle Gateway Nanopa
 
 Set a **Price** (at least 0.000001 USDC), a **Description** and a **Reply Mode**. Each paid run outputs `payer`, `amount`, `network`, `transferId` and the request `body`.
 
-- **Payers send `POST`** to the webhook URL with an x402 client, such as the one in Circle's [buyer quickstart](https://developers.circle.com/gateway/nanopayments/quickstarts/buyer), and need a Gateway balance. A request without payment gets `402` and starts no run.
+- **Only `POST` is accepted.** Payers send it to the webhook URL with an x402 client, such as the one in Circle's [buyer quickstart](https://developers.circle.com/gateway/nanopayments/quickstarts/buyer), and need a Gateway balance. A request without payment gets `402` and starts no run.
+- **Serve the webhook over HTTPS.** Behind a reverse proxy, set n8n's `WEBHOOK_URL` to the public address: the payment request names that address as what is being paid for.
 - **Receipt** mode replies at once with the transfer ID, so deliver the result another way, such as to a callback URL in the request body. **Wait** mode replies with the workflow's result, and fits only workflows that finish within n8n Cloud's 100 seconds.
 - **If your workflow fails, the payment stays settled.** `payer` and `transferId` are in the trigger output, so an error branch in the same workflow can refund with Arc Send.
 - **One signature, one run.** A signature presented again, to any workflow, gets `409`. The one exception: the same signature sent to two workflows at the same instant, with a Gateway timeout at that moment, can run both for one charge.
 - **Other replies:** `503` means the payment could not be checked and nothing was charged: retry with the same signature. `502` means Circle gave no clear answer: the payer must not sign a new payment. n8n's log has a warning with the payer and the nonce, so that you can settle it by hand.
-- A signature names no workflow. One that was never used pays whichever of your workflows it is sent to first, if that workflow asks the same price.
+- **Known limit: a signature is not tied to a workflow.** One that was never used can be spent on any of your workflows that asks the same price at the same receiving address. HTTPS keeps others from taking it on the way. If workflows must be kept apart, give them different prices or receiving addresses.
+- **Earnings are not credited at once.** Circle settles payments in batches: on testnet the Gateway balance rose about 11 minutes after the first payment.
+- **If the webhook does not register, check n8n's log.** n8n 3.8.4 reports a successful publish even when the node refuses its settings, such as a price of 0. The URL then answers `404` and nobody is charged. n8n 1.x shows the error instead. 3.8.4 also registers a webhook a few seconds after publishing.
 - The node keeps no record of payments: Circle's is the record.
 
 ## Arc Send
@@ -63,13 +66,15 @@ The payment workflow marks an order paid before it delivers, and only while the 
 
 ```shell
 npm ci --ignore-scripts
-npm run lint    # n8n's own lint rules
+npm run lint           # n8n's own lint rules
 npm run build
+npm run check-package  # what would be published: no dependencies
 npm test
-npm run scan    # n8n's community package scanner, on the local build
+npm run scan           # n8n's community package scanner, on the local build
+npm audit --omit=dev --audit-level=high
 ```
 
-CI runs these five steps on Node 20, 22, 24 and 26 for every push and pull request.
+CI runs all of these on Node 20, 22, 24 and 26 for every push and pull request.
 
 `--ignore-scripts` matters on Node 20: n8n's lint plugin depends on `isolated-vm`, which does not compile there, and none of these steps loads it.
 
