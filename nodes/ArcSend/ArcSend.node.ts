@@ -6,6 +6,8 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 
+// Loaded here for now, so that n8n loads the bundle with the node.
+import '../../src/core/noble';
 import { GET_GATEWAY_BALANCE, WITHDRAW_FROM_GATEWAY } from '../../src/gateway/send-operations';
 
 export class ArcSend implements INodeType {
