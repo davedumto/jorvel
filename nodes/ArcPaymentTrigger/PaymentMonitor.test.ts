@@ -160,6 +160,31 @@ describe('a scan stays one block behind the head that it read', () => {
 	});
 });
 
+describe('a run of payments in one block after another', () => {
+	it.each([
+		[16, 500],
+		[30, 500],
+		[6, 1000],
+	])('does not hold back the last of %i, a block every %i ms', async (count, blockMs) => {
+		const host = await watching();
+		const block = async (number: number, pays: boolean) => {
+			host.chain.head = BigInt(number);
+			host.socket.head(number);
+			if (pays) {
+				host.chain.logs.push(payment(number));
+				host.socket.log(payment(number));
+			}
+			await host.clock.advance(blockMs);
+		};
+		for (let number = 101; number <= 100 + count; number += 1) await block(number, true);
+		// Five seconds more, without payments: far less than the minute between timed scans.
+		const after = 5000 / blockMs;
+		for (let extra = 1; extra <= after; extra += 1) await block(100 + count + extra, false);
+
+		expect(host.blocks).toHaveLength(count);
+	});
+});
+
 describe('WebSocket closes or goes quiet', () => {
 	it('reconnects with a growing delay, and the timer keeps scanning meanwhile', async () => {
 		const host = await watching();

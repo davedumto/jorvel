@@ -30,10 +30,11 @@ export const MIN_MAX_FEE_PER_GAS = BigInt(20_000_000_000);
 export const DEFAULT_MAX_FEE_GWEI = 200;
 const GWEI = BigInt(1_000_000_000);
 /**
- * Errors that say nothing about the transaction sent: an internal error and a provider's request
- * limit. The node may have taken it.
+ * The JSON-RPC codes that reject a request or its transaction: invalid input, a rejected
+ * transaction, and a request that was not understood. Any other code, such as a timeout, an internal
+ * error or a request limit, says nothing about the payment, which the node may have taken.
  */
-const NOT_ABOUT_THE_TRANSACTION = [-32603, -32005];
+const REJECTIONS = [-32000, -32003, -32600, -32601, -32602, -32700];
 
 const RECEIPT_POLL_MS = 1000;
 const RECEIPT_POLLS = 30;
@@ -408,7 +409,7 @@ export async function startRun(
 		if (!(sent.error instanceof RpcResponseError)) return { kind: 'unsure' };
 		const { code, reason, mayHaveActed } = sent.error;
 		if (/already known|known transaction/i.test(reason)) return { kind: 'accepted' };
-		if (mayHaveActed || NOT_ABOUT_THE_TRANSACTION.includes(code)) return { kind: 'unsure' };
+		if (mayHaveActed || !REJECTIONS.includes(code)) return { kind: 'unsure' };
 		if (/nonce too low|replacement transaction underpriced|nonce already/i.test(reason)) {
 			return { kind: 'nonce-taken' };
 		}
@@ -484,6 +485,16 @@ export async function startRun(
 		}
 	}
 
+	/**
+	 * The payment on-chain under this reference, searched for up to a block that shows every
+	 * transaction already known of. It asks again for one that has arrived since the last search.
+	 */
+	async function findByReference(memoId: string): Promise<RawLog | undefined> {
+		const { block } = await nonceAsOfBlock(nextNonce);
+		await searchMemos([memoId], searchedTo, block.number);
+		return onChain.get(memoId);
+	}
+
 	async function send(transfer: Transfer): Promise<TransferResult> {
 		const memoId = transfer.reference === '' ? undefined : memoIdOf(transfer.reference);
 		if (memoId !== undefined) {
@@ -504,7 +515,15 @@ export async function startRun(
 		}
 
 		for (let attemptNumber = 1; attemptNumber <= MAX_NONCES; attemptNumber += 1) {
-			const request = await build(transfer);
+			const built = await attempt(() => build(transfer));
+			if (!built.ok) {
+				// An earlier payment with this reference can be why: it took the money, or the price
+				// has risen since. Saying "nothing was sent" about its reference would be false.
+				const log = memoId === undefined ? undefined : await findByReference(memoId);
+				if (log !== undefined) return earlierTransfer(log, transfer);
+				throw built.error;
+			}
+			const request = built.value;
 			const { block, nonce } = await nonceAsOfBlock(nextNonce);
 
 			// An earlier payment with this reference may have reached a block since the run's search.

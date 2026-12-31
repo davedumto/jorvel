@@ -18,9 +18,9 @@ const OTHER = '0x2222222222222222222222222222222222222222';
 const GWEI = BigInt(1_000_000_000);
 const USDC = (amount: number) => BigInt(Math.round(amount * 1_000_000));
 
-function setup() {
+function setup(usdc = 100) {
 	const chain = new FakeChain({ head: BigInt(500_000) });
-	chain.fund(ME, { usdc: USDC(100), eurc: USDC(50) });
+	chain.fund(ME, { usdc: USDC(usdc), eurc: USDC(50) });
 	/** A sender on this chain, through its own transport when a test bends one. */
 	const context = (transport: RpcTransport = chain.transport): SendContext => ({
 		client: createRpcClient({ transport, sleep: chain.sleep }),
@@ -381,5 +381,101 @@ describe('SR-6: a rerun that reads an old block', () => {
 			status: 'already sent',
 			transactionHash: waiting,
 		});
+	});
+});
+
+describe('only a rejection says a payment was refused', () => {
+	/** The node takes the transaction, answers with this error, and does not show it yet. */
+	const takesThenSays =
+		(chain: FakeChain, code: number, message: string): RpcTransport =>
+		async (request) => {
+			if (request.method !== 'eth_sendRawTransaction') return await chain.transport(request);
+			chain.sends.push('hold');
+			await chain.transport(request);
+			chain.failNext('missing', { method: 'eth_getTransactionByHash' });
+			return rpcError(request, code, message);
+		};
+
+	it.each([
+		[-32002, 'request timed out'],
+		[-32016, 'over rate limit'],
+		[-32099, 'something this node has never heard of'],
+	])('error %i leaves it unknown', async (code, message) => {
+		const { chain, context } = setup();
+
+		const result = await sendOnce(context(takesThenSays(chain, code, message)));
+
+		expect(result.status).toBe('unknown');
+		chain.mine(chain.pending[0]);
+		expect(chain.payments()).toHaveLength(1);
+	});
+
+	it.each([-32000, -32003, -32600, -32601, -32602, -32700])(
+		'error %i, which rejects the request, still says nothing was sent',
+		async (code) => {
+			const { chain, context } = setup();
+			const rejects: RpcTransport = async (request) =>
+				request.method === 'eth_sendRawTransaction'
+					? rpcError(request, code, 'rejected')
+					: await chain.transport(request);
+
+			await expect(sendOnce(context(rejects))).rejects.toThrow(
+				'The network refused the payment: rejected. Nothing was sent.',
+			);
+		},
+	);
+});
+
+describe('a rerun while the earlier run’s payment is still waiting', () => {
+	/** The first run's payment waits for a block; it gets one while the rerun is waiting. */
+	async function rerun(funds: number, gasAfterwards: bigint) {
+		const { chain, context } = setup(funds);
+		chain.sends.push('hold');
+		const first = await sendOnce(context(), pay({ reference: 'order-1' }));
+
+		// The price moved, so the rerun signs other bytes, which the node refuses.
+		chain.gasPrice = BigInt(24) * GWEI;
+		let sleeps = 0;
+		chain.onSleep = () => {
+			sleeps += 1;
+			if (sleeps !== 3) return;
+			chain.mine(first.transactionHash);
+			chain.gasPrice = gasAfterwards;
+		};
+		return { chain, first, second: sendOnce(context(), pay({ reference: 'order-1' })) };
+	}
+
+	it.each([
+		['the wallet held enough for one payment only', 5.01, BigInt(24) * GWEI],
+		['the gas price has passed the maximum fee by then', 100, BigInt(150) * GWEI],
+	])('says already sent when %s', async (_, funds, gas) => {
+		const { chain, first, second } = await rerun(funds, gas);
+
+		await expect(second).resolves.toMatchObject({
+			status: 'already sent',
+			transactionHash: first.transactionHash,
+		});
+		expect(chain.payments()).toHaveLength(1);
+	});
+
+	it('still refuses a referenced payment that was never made', async () => {
+		const { chain, context } = setup();
+		chain.gasPrice = BigInt(150) * GWEI;
+
+		await expect(sendOnce(context(), pay({ reference: 'order-1' }))).rejects.toThrow(
+			'above the maximum of 200 Gwei. Nothing was sent.',
+		);
+		expect(chain.broadcasts).toHaveLength(0);
+	});
+
+	it('does not claim anything when it cannot search after refusing', async () => {
+		const { chain, context } = setup();
+		const run = await startRun(context(), [pay({ reference: 'order-1' })]);
+		chain.gasPrice = BigInt(150) * GWEI;
+		chain.head += BigInt(1);
+		chain.failNext('internal-error', { method: 'eth_getLogs' });
+
+		await expect(run.send(pay({ reference: 'order-1' }))).rejects.toThrow('internal error');
+		expect(chain.broadcasts).toHaveLength(0);
 	});
 });

@@ -105,7 +105,10 @@ export class PaymentMonitor {
 
 	private async runScans(): Promise<void> {
 		this.scanning = true;
+		// Retries since a scan last got further. With payments arriving in every block the scans do
+		// not stop, so a count for all of them would run out.
 		let behind = 0;
+		let reached = BigInt(0);
 		while (this.scanWanted && !this.stopped) {
 			this.scanWanted = false;
 			this.lastScanAt = this.deps.now();
@@ -115,6 +118,8 @@ export class PaymentMonitor {
 				this.deps.warn(`Arc Payment Trigger could not scan: ${(scan.error as Error).message}`);
 				break;
 			}
+			if (scan.value > reached) behind = 0;
+			reached = scan.value;
 			if (scan.value < this.wantedBlock && behind < BEHIND_RETRIES) {
 				behind += 1;
 				await this.deps.sleep(BEHIND_DELAY_MS);
