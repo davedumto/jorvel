@@ -3,9 +3,9 @@
 	"nodes": [
 		{
 			"parameters": {
-				"content": "## Handle a payment\nUses the **jorvel_orders** table from the order example. Pick it in the three Data Table nodes.\n\nIn **Arc Payment Trigger**, set the watched address to the one in the order example and keep Minimum Amount at 0, so short payments raise the alert.\n\nReplace **Deliver product** with your delivery, and connect **Alert** to email or chat.",
+				"content": "## Handle a payment\nUses the **jorvel_orders** table from the order example. Pick it in the three Data Table nodes.\n\nIn **Arc Payment Trigger**, set the watched address to the one in the order example and keep Minimum Amount at 0, so short payments raise the alert.\n\n**Mark paid** changes an order only while it is open, so two payments cannot both deliver it. Replace **Deliver product** with your delivery (it receives the order; the payment is in **Match order**), and connect both **Alert** nodes to email or chat. If a delivery fails, retry that run from the failed step.",
 				"width": 460,
-				"height": 320
+				"height": 400
 			},
 			"id": "876faa68-604f-5307-9180-acb6b11b8aaf",
 			"name": "Setup",
@@ -165,12 +165,43 @@
 			"position": [1100, 80]
 		},
 		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "c71415db-6d6b-5e89-9a25-e738838349fb",
+							"leftValue": "={{ $json.id }}",
+							"rightValue": "",
+							"operator": {
+								"type": "number",
+								"operation": "exists",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "24f5a08a-850a-597e-9284-9dc7ea036928",
+			"name": "Claimed?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1540, 0]
+		},
+		{
 			"parameters": {},
 			"id": "664c853c-8101-529f-b02c-4ed82c686ea6",
 			"name": "Deliver product",
 			"type": "n8n-nodes-base.noOp",
 			"typeVersion": 1,
-			"position": [1320, 0]
+			"position": [1760, -80]
 		},
 		{
 			"parameters": {
@@ -188,6 +219,11 @@
 							"keyName": "orderId",
 							"condition": "eq",
 							"keyValue": "={{ $json.orderId }}"
+						},
+						{
+							"keyName": "status",
+							"condition": "eq",
+							"keyValue": "open"
 						}
 					]
 				},
@@ -235,7 +271,8 @@
 			"name": "Mark paid",
 			"type": "n8n-nodes-base.dataTable",
 			"typeVersion": 1,
-			"position": [1540, 0]
+			"position": [1320, 0],
+			"alwaysOutputData": true
 		},
 		{
 			"parameters": {
@@ -262,6 +299,32 @@
 			"type": "n8n-nodes-base.set",
 			"typeVersion": 3.4,
 			"position": [1320, 200]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "207e1220-9903-5bcf-af2c-ea342e4e1245",
+							"name": "alert",
+							"value": "=Payment of {{ $('Match order').first().json.amount }} {{ $('Match order').first().json.token }} is for order {{ $('Match order').first().json.orderId }}, which is already paid: {{ $('Match order').first().json.explorerLink }}",
+							"type": "string"
+						},
+						{
+							"id": "68cc8f9b-bf79-5167-9ae4-aef3ce2b060e",
+							"name": "paymentKey",
+							"value": "={{ $('Match order').first().json.paymentKey }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "b2ae9848-f663-5f2b-b3a3-66b18cfbf7b9",
+			"name": "Alert: order already paid",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [1760, 100]
 		}
 	],
 	"connections": {
@@ -331,7 +394,7 @@
 			"main": [
 				[
 					{
-						"node": "Deliver product",
+						"node": "Mark paid",
 						"type": "main",
 						"index": 0
 					}
@@ -345,11 +408,29 @@
 				]
 			]
 		},
-		"Deliver product": {
+		"Mark paid": {
 			"main": [
 				[
 					{
-						"node": "Mark paid",
+						"node": "Claimed?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Claimed?": {
+			"main": [
+				[
+					{
+						"node": "Deliver product",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Alert: order already paid",
 						"type": "main",
 						"index": 0
 					}
