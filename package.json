@@ -23,9 +23,9 @@
 		"build": "n8n-node build",
 		"build:watch": "tsc --watch",
 		"dev": "n8n-node dev",
-		"lint": "n8n-node lint && eslint -c eslint.gateway.config.mjs src/gateway",
-		"lint:fix": "n8n-node lint --fix && eslint -c eslint.gateway.config.mjs --fix src/gateway",
-		"test": "tsc -p tsconfig.test.json && vitest run",
+		"lint": "n8n-node lint && eslint -c eslint.extra.config.mjs src/gateway src/core",
+		"lint:fix": "n8n-node lint --fix && eslint -c eslint.extra.config.mjs --fix src/gateway src/core",
+		"test": "tsc -p tsconfig.test.json && vitest run --coverage",
 		"scan": "npx --yes --ignore-scripts @n8n/scan-community-package@1.9.0 .",
 		"release": "n8n-node release",
 		"prepublishOnly": "n8n-node prerelease"
@@ -50,11 +50,13 @@
 	},
 	"devDependencies": {
 		"@n8n/node-cli": "*",
+		"@vitest/coverage-v8": "^4.1.12",
 		"eslint": "9.32.0",
 		"n8n-workflow": "1.120.14",
 		"prettier": "3.10.3",
 		"release-it": "^21.1.0",
 		"typescript": "5.9.2",
+		"viem": "^2.58.18",
 		"vitest": "^4.1.12"
 	},
 	"peerDependencies": {
