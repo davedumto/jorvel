@@ -234,6 +234,14 @@ export class ArcPaymentTrigger implements INodeType {
 		const state = this.getWorkflowStaticData('node');
 		const latest = await attempt(() => client.blockNumber());
 		if (!latest.ok) throw failure(latest.error);
+		const { replayFromBlock } = settings;
+		// A position past the end of the chain would start nothing, for as long as it stayed there.
+		if (replayFromBlock !== '' && BigInt(replayFromBlock) > latest.value) {
+			throw new NodeOperationError(
+				this.getNode(),
+				`Replay From Block is ${replayFromBlock}, but the latest block is ${latest.value}. Enter a block that exists, or clear the field.`,
+			);
+		}
 		// n8n saves this when activation completes.
 		preparePosition(state, settings, latest.value);
 

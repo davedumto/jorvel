@@ -8,7 +8,12 @@ import type { IDataObject } from 'n8n-workflow';
 import type { PaymentRecord } from '../../src/core/logs';
 import { attempt } from '../../src/core/rpc';
 import type { RpcClient, Sleep } from '../../src/core/rpc';
-import { readPaymentChunks, PAUSE_BETWEEN_REQUESTS_MS, transferFilter } from './payments';
+import {
+	lastReadable,
+	PAUSE_BETWEEN_REQUESTS_MS,
+	readPaymentChunks,
+	transferFilter,
+} from './payments';
 import { isNew, recordPayment, recordScanned } from './position';
 import type { TriggerSettings } from './settings';
 
@@ -119,10 +124,10 @@ export class PaymentMonitor {
 		this.scanning = false;
 	}
 
-	/** Reads from the saved position to the latest block, and returns that block. */
+	/** Reads from the saved position to the block before the latest, and returns that block. */
 	private async scan(): Promise<bigint> {
 		const { client, settings, state, sleep, emit } = this.deps;
-		const latest = await client.blockNumber();
+		const latest = lastReadable(await client.blockNumber());
 		const chunks = readPaymentChunks(
 			client,
 			settings,

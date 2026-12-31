@@ -54,9 +54,12 @@ export function readSettings(
 	const tokens = TOKENS[text(parameters.token)];
 	if (tokens === undefined) throw new Error('Token must be USDC, EURC or both.');
 
-	const replayFromBlock = text(parameters.replayFromBlock);
+	const replay = parameters.replayFromBlock ?? '';
+	// An expression can give a list or a boolean, which would read as a number once it is text.
+	const replayFromBlock =
+		typeof replay === 'string' || typeof replay === 'number' ? text(replay) : '?';
 	if (replayFromBlock !== '' && !/^\d{1,15}$/.test(replayFromBlock)) {
-		throw new Error('Replay From Block must be a block number, or empty.');
+		throw new Error('Replay From Block must be a whole block number, or empty.');
 	}
 	const chunkSize = Number(parameters.chunkSize ?? DEFAULT_CHUNK_SIZE);
 	if (!Number.isInteger(chunkSize) || chunkSize < 1) {

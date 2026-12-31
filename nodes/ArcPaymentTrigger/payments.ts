@@ -12,6 +12,17 @@ export const PAUSE_BETWEEN_REQUESTS_MS = 200;
  * saves a round trip while a payer is waiting. Longer ranges are catch-up.
  */
 export const PARALLEL_MEMO_BLOCKS = 200;
+/**
+ * A scan stops this far behind the head it read, and never reads past it. A provider answers from
+ * several nodes, and the one that is asked for the logs may be a little behind the one that named
+ * the head. See docs/decisions.md for what Arc does then.
+ */
+export const HEAD_MARGIN = BigInt(1);
+
+/** The last block that may be read, given the head read just now. */
+export function lastReadable(head: bigint): bigint {
+	return head > HEAD_MARGIN ? head - HEAD_MARGIN : BigInt(0);
+}
 
 /** What both the range read and the live subscription ask for. */
 export function transferFilter(settings: TriggerSettings): {

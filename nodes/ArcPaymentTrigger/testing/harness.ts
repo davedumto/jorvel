@@ -193,11 +193,11 @@ export class FakeHost {
 		return this.delivered.map((record) => record.blockNumber);
 	}
 
-	/** New blocks arrive on the chain. */
+	/** New blocks arrive on the chain: those of these logs, and one after them, as on a live one. */
 	mine(...logs: RawLog[]): void {
 		this.chain.logs.push(...logs);
 		for (const log of logs) {
-			const block = BigInt(log.blockNumber);
+			const block = BigInt(log.blockNumber) + BigInt(1);
 			if (block > this.chain.head) this.chain.head = block;
 		}
 	}

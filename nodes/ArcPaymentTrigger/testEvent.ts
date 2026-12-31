@@ -1,7 +1,7 @@
 /** "Listen for test event". It reads only; the saved position is never touched. */
 import type { PaymentRecord } from '../../src/core/logs';
 import type { RpcClient, Sleep } from '../../src/core/rpc';
-import { readPaymentChunks } from './payments';
+import { lastReadable, readPaymentChunks } from './payments';
 import type { TriggerSettings } from './settings';
 
 export const TEST_POLL_MS = 2000;
@@ -30,7 +30,7 @@ export async function findTestPayment(
 	sleep: Sleep,
 	isStopped: () => boolean,
 ): Promise<PaymentRecord | undefined> {
-	let latest = await client.blockNumber();
+	let latest = lastReadable(await client.blockNumber());
 	const earliest = latest - BigInt(settings.chunkSize) + BigInt(1);
 	let from = earliest > BigInt(0) ? earliest : BigInt(0);
 
@@ -39,7 +39,7 @@ export async function findTestPayment(
 		if (payment !== undefined) return payment;
 		if (latest >= from) from = latest + BigInt(1);
 		await sleep(TEST_POLL_MS);
-		latest = await client.blockNumber();
+		latest = lastReadable(await client.blockNumber());
 	}
 	return undefined;
 }

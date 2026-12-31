@@ -28,6 +28,11 @@ describe('starting position', () => {
 	it('starts nothing for payments made before activation, the latest block included', async () => {
 		const chain = new FakeChain({ head: BigInt(100), logs: [payment(99), payment(100)] });
 		const host = await watching({}, chain);
+		// Another block, so that the scan reaches block 100 and has to skip what is in it.
+		host.chain.head = BigInt(101);
+		host.monitor?.requestScan();
+		await host.clock.advance(2000);
+		expect(host.chain.ranges().slice(-1)[0]).toEqual([BigInt(100), BigInt(100)]);
 		expect(host.delivered).toEqual([]);
 		expect(host.saved).toMatchObject({ block: 100, logIndex: END_OF_BLOCK, address: WATCHED });
 	});
@@ -39,7 +44,8 @@ describe('starting position', () => {
 		await host.activate({ watchedAddress: SENDER });
 		await host.clock.advance(2000);
 		expect(host.delivered).toEqual([]);
-		expect(host.saved).toMatchObject({ block: 105, address: SENDER });
+		// The head: the payment's block and the one after it.
+		expect(host.saved).toMatchObject({ block: 106, address: SENDER });
 	});
 });
 
@@ -114,6 +120,43 @@ describe('live mode', () => {
 		host.socket.receive({ method: 'eth_subscription', params: { result: {} } });
 		await host.clock.advance(1000);
 		expect(host.chain.requests).toHaveLength(before);
+	});
+});
+
+describe('a scan stays one block behind the head that it read', () => {
+	/** The newest block of the chain holds a payment, and no block has followed it. */
+	function newest(host: FakeHost, block: number) {
+		host.chain.logs.push(payment(block));
+		host.chain.head = BigInt(block);
+	}
+
+	it('leaves the newest block until another follows it', async () => {
+		const host = await watching();
+		newest(host, 101);
+		host.socket.log(payment(101));
+		await host.clock.advance(1500);
+		expect(host.delivered).toEqual([]);
+		expect(host.saved).toMatchObject({ block: 100 });
+
+		host.chain.head = BigInt(102);
+		await host.clock.advance(1000);
+		expect(host.blocks).toEqual([101]);
+	});
+
+	it('asks for no logs past it, even when the head moves during a long catch-up', async () => {
+		const host = await watching({ chunkSize: 10, compatibilityMode: true });
+		host.chain.head = BigInt(200);
+		await host.clock.advance(60_000);
+		const first = host.chain.ranges().length;
+		expect(first).toBeGreaterThan(0);
+		host.chain.head = BigInt(300);
+		await host.clock.advance(5_000);
+		// The whole of the first catch-up, its later chunks included, ends at 199.
+		expect(Math.max(...host.chain.ranges().map(([, to]) => Number(to)))).toBe(199);
+
+		await host.clock.advance(120_000);
+		expect(Math.max(...host.chain.ranges().map(([, to]) => Number(to)))).toBe(299);
+		expect(host.state).toMatchObject({ block: 299 });
 	});
 });
 

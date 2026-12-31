@@ -209,7 +209,7 @@ describe('WebSocket cannot open at activation', () => {
 			const response = await start();
 			expect(warnings).toEqual([expect.stringContaining('uses compatibility mode')]);
 
-			chain.head = BigInt(101);
+			chain.head = BigInt(102);
 			chain.logs.push(payment(101));
 			await vi.advanceTimersByTimeAsync(2000);
 			expect(emitted).toMatchObject([{ blockNumber: 101 }]);
@@ -228,12 +228,61 @@ describe('WebSocket cannot open at activation', () => {
 	});
 });
 
+describe('Replay From Block against the chain', () => {
+	const activate = (replayFromBlock: string, state: IDataObject = {}) =>
+		context({
+			parameters: { options: { replayFromBlock, compatibilityMode: true } },
+			state,
+		});
+
+	it('refuses a block above the latest one, and saves no position', async () => {
+		const { start, state } = activate('101');
+
+		await expect(start()).rejects.toMatchObject({
+			name: 'NodeOperationError',
+			message:
+				'Replay From Block is 101, but the latest block is 100. Enter a block that exists, or clear the field.',
+		});
+		expect(state).toEqual({});
+	});
+
+	it('leaves a saved position alone when it refuses', async () => {
+		const saved = { network: 'testnet', address: WATCHED, block: 90, logIndex: 0 };
+		const state: IDataObject = { ...saved };
+
+		await expect(activate('5000', state).start()).rejects.toThrow('the latest block is 100');
+		expect(state).toEqual(saved);
+	});
+
+	it('takes the latest block itself', async () => {
+		const { start, state } = activate('100');
+		const response = await start();
+
+		expect(state).toMatchObject({ block: 100, replayApplied: '100' });
+		await response.closeFunction?.();
+	});
+});
+
 describe('Listen for test event', () => {
 	const listen = async (options: Parameters<typeof context>[0]) => {
 		const test = context({ ...options, mode: 'manual' });
 		const response = await test.start();
 		return { ...test, response };
 	};
+
+	it('stays one block behind the head', async () => {
+		const chain = new FakeChain({ head: BigInt(100), logs: [payment(100)] });
+		const { response, emitted } = await listen({ chain });
+		const listening = response.manualTriggerFunction?.();
+		const polls = () => chain.requests.filter((r) => r.method === 'eth_blockNumber').length;
+		while (polls() < 2) await sleep(100);
+		expect(emitted).toEqual([]);
+		expect(chain.ranges().every(([, to]) => to <= BigInt(99))).toBe(true);
+
+		chain.head = BigInt(101);
+		await listening;
+		expect(emitted).toMatchObject([{ blockNumber: 100 }]);
+	}, 10_000);
 
 	it('shows the newest payment in the latest chunk and moves no position', async () => {
 		const chain = new FakeChain({
@@ -253,7 +302,7 @@ describe('Listen for test event', () => {
 			parameters: { options: { chunkSize: 50 } },
 		});
 		const listening = response.manualTriggerFunction?.();
-		chain.head = BigInt(101);
+		chain.head = BigInt(102);
 		chain.logs.push(payment(101));
 		await listening;
 		expect(emitted).toMatchObject([{ blockNumber: 101 }]);
@@ -293,7 +342,7 @@ describe('Listen for test event', () => {
 	])('adds the memo as text: %s', async (memo, memoText) => {
 		const at = { emitter: network.memo, index: 1, block: 100, tx: txHash(1) };
 		const chain = new FakeChain({
-			head: BigInt(100),
+			head: BigInt(101),
 			logs: [
 				beforeMemoLog({ ...at, logIndex: 0 }),
 				payment(100, { logIndex: 1, tx: txHash(1) }),
@@ -309,7 +358,7 @@ describe('Listen for test event', () => {
 		const at = { emitter: network.memo, index: 1, block: 100, tx: txHash(1) };
 		const memo = memoLog({ ...at, logIndex: 2, memoId: txHash(2), memo: 'a' });
 		const chain = new FakeChain({
-			head: BigInt(100),
+			head: BigInt(101),
 			logs: [
 				beforeMemoLog({ ...at, logIndex: 0 }),
 				payment(100, { logIndex: 1, tx: txHash(1) }),
