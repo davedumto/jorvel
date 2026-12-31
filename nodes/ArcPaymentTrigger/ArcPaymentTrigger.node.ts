@@ -11,7 +11,6 @@ import type {
 import type { PaymentRecord } from '../../src/core/logs';
 import { attempt, createRpcClient, DEFAULT_CHUNK_SIZE } from '../../src/core/rpc';
 import { arcConnection, rpcTransport } from '../shared/arcConnection';
-import { testArcAccount } from '../shared/testArcAccount';
 import { PaymentMonitor } from './PaymentMonitor';
 import type { SocketLike } from './PaymentMonitor';
 import { preparePosition } from './position';
@@ -48,7 +47,7 @@ export class ArcPaymentTrigger implements INodeType {
 		},
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [{ name: 'arcAccountApi', required: true, testedBy: 'arcAccountTest' }],
+		credentials: [{ name: 'arcAccountApi', required: true }],
 		properties: [
 			{
 				displayName:
@@ -140,8 +139,6 @@ export class ArcPaymentTrigger implements INodeType {
 			},
 		],
 	};
-
-	methods = { credentialTest: { arcAccountTest: testArcAccount } };
 
 	async trigger(this: ITriggerFunctions): Promise<ITriggerResponse> {
 		const credential = await this.getCredentials('arcAccountApi');

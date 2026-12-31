@@ -7,7 +7,6 @@ import type {
 	IWebhookResponseData,
 } from 'n8n-workflow';
 
-import { testArcAccount } from '../../../nodes/shared/testArcAccount';
 
 export class ArcPayToRun implements INodeType {
 	description: INodeTypeDescription = {
@@ -26,7 +25,7 @@ export class ArcPayToRun implements INodeType {
 		},
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [{ name: 'arcAccountApi', required: true, testedBy: 'arcAccountTest' }],
+		credentials: [{ name: 'arcAccountApi', required: true }],
 		webhooks: [{ name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'pay' }],
 		properties: [
 			{
@@ -37,8 +36,6 @@ export class ArcPayToRun implements INodeType {
 			},
 		],
 	};
-
-	methods = { credentialTest: { arcAccountTest: testArcAccount } };
 
 	// Payers call the webhook directly, so there is nothing to register or remove elsewhere.
 	webhookMethods = {

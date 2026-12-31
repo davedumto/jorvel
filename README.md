@@ -9,7 +9,7 @@ n8n community nodes for USDC and EURC payments on [Arc](https://docs.arc.io).
 | Arc Payment Trigger | Starts a workflow when USDC or EURC arrives on Arc | Works |
 | Arc Pay-to-Run | Charges USDC before a workflow runs | Refuses every request with HTTP 501 |
 | Arc Send | Sends USDC or EURC on Arc | Fails with "not built yet" |
-| Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Works. Its connection test checks the RPC URL's chain ID, and opens the WebSocket URL if you set one. The test connects directly, not through an HTTP proxy set for n8n |
+| Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Works. Its connection test checks that the RPC URL answers; activating a workflow checks that it is on the chosen network |
 
 ## Arc Payment Trigger
 
@@ -19,6 +19,7 @@ Each payment to the watched address starts one run, with the transaction hash, b
 - **Record `paymentKey`** if your workflow must act only once. "Replay from block" delivers payments again with the same key.
 - **A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded.** Replay from block recovers it.
 - Renaming the node, or changing the network or watched address, starts again from the latest block.
+- **A WebSocket URL that cannot open does not stop activation.** The trigger warns in n8n's log, keeps reconnecting and checks once a minute, so payments can arrive a minute late. The WebSocket connection does not use a proxy set for n8n, so the same happens where a proxy is required.
 
 ## Example workflows
 
