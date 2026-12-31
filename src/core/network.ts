@@ -1,5 +1,5 @@
 /**
- * Arc network values, copied from the "Arc network settings" table in docs/technical-doc.md,
+ * Arc network values, from https://docs.arc.io/arc/references/connect-to-arc and contract-addresses,
  * and the addresses and log topics the trigger reads.
  */
 export type NetworkName = 'mainnet' | 'testnet';

@@ -5,7 +5,7 @@
 		"incremental": false
 	},
 	"include": [
-		"src/**/*.test.ts", "nodes/**/*.test.ts", "src/core/testing/**/*.d.ts"
+		"src/**/*.test.ts", "nodes/**/*.test.ts"
 	],
 	"exclude": []
 }
