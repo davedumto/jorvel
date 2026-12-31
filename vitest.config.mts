@@ -4,7 +4,7 @@ export default defineConfig({
 	test: {
 		coverage: {
 			provider: 'v8',
-			include: ['src/core/**/*.ts'],
+			include: ['src/core/**/*.ts', 'nodes/**/*.ts'],
 			exclude: ['**/*.test.ts', '**/*.d.ts'],
 			reporter: [['text', { skipFull: false }]],
 			thresholds: {

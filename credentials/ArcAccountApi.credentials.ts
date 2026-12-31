@@ -32,6 +32,15 @@ export class ArcAccountApi implements ICredentialType {
 			description: 'Leave empty to use the public Arc endpoint for the chosen network',
 		},
 		{
+			displayName: 'WebSocket URL',
+			name: 'wsUrl',
+			type: 'string',
+			default: '',
+			placeholder: 'wss://rpc.testnet.arc.io',
+			description:
+				'Leave empty to use the public Arc endpoint, or the RPC URL over WebSocket if you set one',
+		},
+		{
 			displayName: 'Receiving Address',
 			name: 'receivingAddress',
 			type: 'string',
