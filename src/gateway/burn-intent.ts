@@ -100,10 +100,7 @@ export function burnIntentDigest(intent: BurnIntent): Uint8Array {
 }
 
 /** The signature as Gateway takes it: 65 bytes as hex, r, s, then 27 or 28. */
-export function signBurnIntent(
-	intent: BurnIntent,
-	account: Pick<Account, 'signDigest'>,
-): string {
+export function signBurnIntent(intent: BurnIntent, account: Pick<Account, 'signDigest'>): string {
 	const { r, s, yParity } = account.signDigest(burnIntentDigest(intent));
 	return bytesToHex(concatBytes(uintWord(r), uintWord(s), Uint8Array.of(27 + yParity)));
 }

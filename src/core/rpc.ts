@@ -38,6 +38,37 @@ export interface LogFilter {
 	readonly topics?: ReadonlyArray<string | readonly string[] | null>;
 }
 
+export interface TransactionReceipt {
+	readonly transactionHash: string;
+	readonly from: string;
+	/** False when the transaction reverted: it is in a block, but changed nothing but the fee. */
+	readonly succeeded: boolean;
+	readonly blockNumber: bigint;
+	readonly gasUsed: bigint;
+	/** Price per unit of gas, in 18-decimal USDC. */
+	readonly gasPrice: bigint;
+	readonly logs: RawLog[];
+}
+
+export interface TransactionSummary {
+	readonly hash: string;
+	readonly from: string;
+	/** Null while it waits for a block. */
+	readonly blockNumber: bigint | null;
+}
+
+export interface BlockHeader {
+	readonly number: bigint;
+	/** Seconds. */
+	readonly timestamp: bigint;
+}
+
+export interface CallRequest {
+	readonly from: string;
+	readonly to: string;
+	readonly data: string;
+}
+
 export class RpcError extends Error {
 	constructor(
 		message: string,
@@ -50,12 +81,16 @@ export class RpcError extends Error {
 
 /** The node answered with a JSON-RPC error. */
 export class RpcResponseError extends RpcError {
+	/** The node's own words, without the method and code. */
+	readonly reason: string;
+
 	constructor(
 		method: string,
 		readonly code: number,
 		message: string,
 	) {
 		super(`error ${code}: ${message}`, method);
+		this.reason = message;
 		this.name = 'RpcResponseError';
 	}
 }
@@ -118,6 +153,23 @@ export interface RpcClient {
 	chainId(): Promise<bigint>;
 	blockNumber(): Promise<bigint>;
 	getLogs(filter: LogFilter): Promise<RawLog[]>;
+	/** Native USDC, 18 decimals. */
+	getBalance(address: string): Promise<bigint>;
+	/** The number of the address's transactions that are in a block: its next nonce. */
+	getTransactionCount(address: string): Promise<bigint>;
+	gasPrice(): Promise<bigint>;
+	maxPriorityFeePerGas(): Promise<bigint>;
+	estimateGas(request: CallRequest): Promise<bigint>;
+	/** Reads a contract without a transaction. */
+	call(to: string, data: string): Promise<string>;
+	/** Returns the transaction hash. Sending the same bytes again is harmless. */
+	sendRawTransaction(raw: string): Promise<string>;
+	/** Null until the transaction is in a block. */
+	getTransactionReceipt(hash: string): Promise<TransactionReceipt | null>;
+	/** Null when the node does not know the hash. */
+	getTransaction(hash: string): Promise<TransactionSummary | null>;
+	/** The latest block when no number is given. */
+	getBlock(number?: bigint): Promise<BlockHeader>;
 }
 
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: unknown };
@@ -146,6 +198,35 @@ function parseQuantity(method: string, value: unknown): bigint {
 		throw new RpcMalformedError(method, `not a hex quantity: ${JSON.stringify(value)}`);
 	}
 	return BigInt(value);
+}
+
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+const HEX_DATA = /^0x([0-9a-fA-F]{2})*$/;
+
+function parseText(method: string, value: unknown, shape: RegExp, what: string): string {
+	if (typeof value !== 'string' || !shape.test(value)) {
+		throw new RpcMalformedError(method, `not ${what}: ${JSON.stringify(value)}`);
+	}
+	return value;
+}
+
+function parseObject(method: string, value: unknown): Record<string, unknown> {
+	if (!isObject(value)) throw new RpcMalformedError(method, 'the result is not an object');
+	return value;
+}
+
+function parseReceipt(method: string, value: unknown): TransactionReceipt {
+	const receipt = parseObject(method, value);
+	if (!Array.isArray(receipt.logs)) throw new RpcMalformedError(method, 'a receipt has no logs');
+	return {
+		transactionHash: parseText(method, receipt.transactionHash, HASH, 'a transaction hash'),
+		from: parseText(method, receipt.from, /^0x[0-9a-fA-F]{40}$/, 'an address'),
+		succeeded: parseQuantity(method, receipt.status) === BigInt(1),
+		blockNumber: parseQuantity(method, receipt.blockNumber),
+		gasUsed: parseQuantity(method, receipt.gasUsed),
+		gasPrice: parseQuantity(method, receipt.effectiveGasPrice),
+		logs: receipt.logs.map((log) => parseLog(method, log)),
+	};
 }
 
 function toQuantity(value: bigint): string {
@@ -236,12 +317,50 @@ export function createRpcClient(options: {
 		}
 	}
 
+	const quantity = async (method: string, params: readonly unknown[] = []) =>
+		parseQuantity(method, await call(method, params));
+
 	return {
-		async chainId() {
-			return parseQuantity('eth_chainId', await call('eth_chainId', []));
+		chainId: () => quantity('eth_chainId'),
+		blockNumber: () => quantity('eth_blockNumber'),
+		getBalance: (address) => quantity('eth_getBalance', [address, 'latest']),
+		getTransactionCount: (address) => quantity('eth_getTransactionCount', [address, 'latest']),
+		gasPrice: () => quantity('eth_gasPrice'),
+		maxPriorityFeePerGas: () => quantity('eth_maxPriorityFeePerGas'),
+		estimateGas: (request) => quantity('eth_estimateGas', [request]),
+		async call(to, data) {
+			const method = 'eth_call';
+			return parseText(method, await call(method, [{ to, data }, 'latest']), HEX_DATA, 'hex data');
 		},
-		async blockNumber() {
-			return parseQuantity('eth_blockNumber', await call('eth_blockNumber', []));
+		async sendRawTransaction(raw) {
+			const method = 'eth_sendRawTransaction';
+			return parseText(method, await call(method, [raw]), HASH, 'a transaction hash');
+		},
+		async getTransactionReceipt(hash) {
+			const method = 'eth_getTransactionReceipt';
+			const result = await call(method, [hash]);
+			return result === null ? null : parseReceipt(method, result);
+		},
+		async getTransaction(hash) {
+			const method = 'eth_getTransactionByHash';
+			const result = await call(method, [hash]);
+			if (result === null) return null;
+			const transaction = parseObject(method, result);
+			return {
+				hash: parseText(method, transaction.hash, HASH, 'a transaction hash'),
+				from: parseText(method, transaction.from, /^0x[0-9a-fA-F]{40}$/, 'an address'),
+				blockNumber:
+					transaction.blockNumber === null ? null : parseQuantity(method, transaction.blockNumber),
+			};
+		},
+		async getBlock(number) {
+			const method = 'eth_getBlockByNumber';
+			const tag = number === undefined ? 'latest' : toQuantity(number);
+			const block = parseObject(method, await call(method, [tag, false]));
+			return {
+				number: parseQuantity(method, block.number),
+				timestamp: parseQuantity(method, block.timestamp),
+			};
 		},
 		async getLogs({ fromBlock, toBlock, address, topics }) {
 			const method = 'eth_getLogs';

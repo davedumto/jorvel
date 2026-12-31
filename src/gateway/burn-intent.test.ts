@@ -79,10 +79,17 @@ describe('what the owner signs to withdraw', () => {
 		// domainSeparator() read from 0x0077777d7EBA4688BDeF3E311b846F25870A19B9 on Arc testnet.
 		const onChain = '0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34';
 		expect(bytesToHex(domainSeparator())).toBe(onChain);
-		expect(hashDomain({ domain: DOMAIN, types: { EIP712Domain: [
-			{ name: 'name', type: 'string' },
-			{ name: 'version', type: 'string' },
-		] } })).toBe(onChain);
+		expect(
+			hashDomain({
+				domain: DOMAIN,
+				types: {
+					EIP712Domain: [
+						{ name: 'name', type: 'string' },
+						{ name: 'version', type: 'string' },
+					],
+				},
+			}),
+		).toBe(onChain);
 	});
 
 	it('matches the type hashes in the contract source', () => {
@@ -92,9 +99,11 @@ describe('what the owner signs to withdraw', () => {
 		expect(typeHash(transferSpec)).toBe(
 			'0x44409c7ba8872720f5fc290d2788c2d70a3905b7ca1cdb2ffa152791a69e089b',
 		);
-		expect(typeHash(`BurnIntent(uint256 maxBlockHeight,uint256 maxFee,TransferSpec spec)${transferSpec}`)).toBe(
-			'0x8b99d17a83a2dd1add9fc2a450e22732c7e8564aa110ab99c20485a7a10ba37c',
-		);
+		expect(
+			typeHash(
+				`BurnIntent(uint256 maxBlockHeight,uint256 maxFee,TransferSpec spec)${transferSpec}`,
+			),
+		).toBe('0x8b99d17a83a2dd1add9fc2a450e22732c7e8564aa110ab99c20485a7a10ba37c');
 	});
 
 	it('matches viem and ethers, digest and signature, on random intents', async () => {
@@ -134,8 +143,8 @@ describe('what the owner signs to withdraw', () => {
 
 	it('refuses a field that is not 32 bytes', () => {
 		const intent = randomIntent(seededRandom('short'));
-		expect(() =>
-			burnIntentDigest({ ...intent, spec: { ...intent.spec, salt: '0x12' } }),
-		).toThrow('32 bytes');
+		expect(() => burnIntentDigest({ ...intent, spec: { ...intent.spec, salt: '0x12' } })).toThrow(
+			'32 bytes',
+		);
 	});
 });
