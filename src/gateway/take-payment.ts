@@ -134,11 +134,14 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 
 	// No clear answer. Send the same signature again: Gateway never charges one twice.
 	const second = await settle();
-	if (second.ok && second.value.success) {
-		return { kind: 'paid', transferId: second.value.transferId };
-	}
+	// Exactly one of the two is set: why Gateway refused it, or why it gave no clear answer.
+	let refusal: string | undefined;
+	let failure: unknown;
+	if (!second.ok) failure = second.error;
+	else if (second.value.success) return { kind: 'paid', transferId: second.value.transferId };
+	else refusal = second.value.reason;
 	// Whether either request may have been taken. A 4xx, such as a rate limit, says it was not.
-	const sentIt = mayHaveActed(first.error) || (!second.ok && mayHaveActed(second.error));
+	const sentIt = mayHaveActed(first.error) || (refusal === undefined && mayHaveActed(failure));
 	const after = await lookUp();
 	if (!after.ok) {
 		return { kind: sentIt ? 'unclear' : 'try again', problem: reasonOf(after.error) };
@@ -153,10 +156,9 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 	);
 	if (own !== undefined) return { kind: 'paid', transferId: own.id };
 	if (after.value.length > 0) return used(after.value[0]);
-	if (!second.ok) {
-		return { kind: sentIt ? 'unclear' : 'try again', problem: reasonOf(second.error) };
+	if (refusal === undefined) {
+		return { kind: sentIt ? 'unclear' : 'try again', problem: reasonOf(failure) };
 	}
-	const { reason } = second.value;
-	if (!sentIt && reason !== 'nonce_already_used') return { kind: 'refused', reason };
-	return { kind: 'unclear', problem: `Settle gave no answer, then ${reason}.` };
+	if (!sentIt && refusal !== 'nonce_already_used') return { kind: 'refused', reason: refusal };
+	return { kind: 'unclear', problem: `Settle gave no answer, then ${refusal}.` };
 }

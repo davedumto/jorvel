@@ -2,7 +2,10 @@
 	"extends": "./tsconfig.json",
 	"compilerOptions": {
 		"noEmit": true,
-		"incremental": false
+		"incremental": false,
+		"paths": {
+			"@circle-fin/x402-batching/client": ["./node_modules/@circle-fin/x402-batching/dist/client"]
+		}
 	},
 	"include": [
 		"src/**/*.test.ts", "nodes/**/*.test.ts"
