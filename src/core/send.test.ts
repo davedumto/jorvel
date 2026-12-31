@@ -563,7 +563,7 @@ describe('never twice across runs', () => {
 		});
 		// The window starts at least 24 hours back: 172,800 blocks at half a second each.
 		expect(Number(chain.ranges()[0][0])).toBeLessThanOrEqual(1_000_000 - 172_800);
-		expect(chain.ranges().at(-1)?.[1]).toBe(BigInt(1_000_000));
+		expect(chain.ranges().slice(-1)[0]?.[1]).toBe(BigInt(1_000_000));
 	});
 
 	it('reads only the new blocks before it signs a referenced payment', async () => {
@@ -574,7 +574,7 @@ describe('never twice across runs', () => {
 		await run.send(refund);
 
 		expect(asked(chain, 'eth_getLogs')).toHaveLength(before + 1);
-		expect(chain.ranges().at(-1)).toEqual([BigInt(1_000_000), BigInt(1_000_003)]);
+		expect(chain.ranges().slice(-1)[0]).toEqual([BigInt(1_000_000), BigInt(1_000_003)]);
 	});
 
 	it('covers the whole window when the chain was faster earlier', async () => {
