@@ -2,7 +2,7 @@
 import { NodeOperationError } from 'n8n-workflow';
 import type { IDataObject, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 
-import { attempt } from '../../src/core/rpc';
+import { attempt } from '../core/rpc';
 
 export async function forEachItem(
 	context: IExecuteFunctions,

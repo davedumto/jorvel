@@ -1,10 +1,11 @@
-/** Turns the Arc account credential into the endpoints to use, and n8n's request helper into transports. */
-import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
-
-import { NETWORKS } from '../../src/core/network';
-import type { Network, NetworkName } from '../../src/core/network';
-import { attempt, RpcTimeoutError } from '../../src/core/rpc';
-import type { RpcTransport } from '../../src/core/rpc';
+/**
+ * Turns the Arc account credential into the endpoints to use, and a request helper into transports.
+ * The helper is n8n's, described here by the part of it that is used: core imports nothing from n8n.
+ */
+import { NETWORKS } from './network';
+import type { Network, NetworkName } from './network';
+import { attempt, RpcTimeoutError } from './rpc';
+import type { RpcTransport } from './rpc';
 
 export interface ArcConnection {
 	readonly networkName: NetworkName;
@@ -21,7 +22,7 @@ function text(value: unknown): string {
  * An empty URL means the public Arc endpoint. A custom RPC URL with no WebSocket URL uses the same
  * address with ws:// or wss://, so that the two never point at different providers.
  */
-export function arcConnection(credential: IDataObject): ArcConnection {
+export function arcConnection(credential: Readonly<Record<string, unknown>>): ArcConnection {
 	const networkName = credential.network as NetworkName;
 	const network = NETWORKS[networkName];
 	if (network === undefined) throw new Error(`Unknown network: "${String(credential.network)}".`);
@@ -58,14 +59,27 @@ function isTimeout(error: unknown): boolean {
 	);
 }
 
+/** What is asked of n8n's request helper. */
+export interface HttpRequestOptions {
+	method: 'GET' | 'POST';
+	url: string;
+	body?: object;
+	json: boolean;
+	timeout: number;
+	returnFullResponse: boolean;
+	ignoreHttpStatusErrors: boolean;
+}
+
+export type HttpRequestHelper = (options: HttpRequestOptions) => Promise<unknown>;
+
 /** n8n's request helper, resolving on every HTTP status. A timeout is an RpcTimeoutError. */
-export function httpTransport(httpRequest: (options: IHttpRequestOptions) => Promise<unknown>) {
+export function httpTransport(httpRequest: HttpRequestHelper) {
 	return async (request: { method: 'GET' | 'POST'; url: string; body?: unknown }) => {
 		const sent = await attempt(() =>
 			httpRequest({
 				method: request.method,
 				url: request.url,
-				body: request.body as IDataObject | undefined,
+				body: request.body as object | undefined,
 				json: true,
 				timeout: REQUEST_TIMEOUT_MS,
 				returnFullResponse: true,
@@ -81,10 +95,7 @@ export function httpTransport(httpRequest: (options: IHttpRequestOptions) => Pro
 	};
 }
 
-export function rpcTransport(
-	httpRequest: (options: IHttpRequestOptions) => Promise<unknown>,
-	url: string,
-): RpcTransport {
+export function rpcTransport(httpRequest: HttpRequestHelper, url: string): RpcTransport {
 	const send = httpTransport(httpRequest);
 	return (request) => send({ method: 'POST', url, body: request });
 }

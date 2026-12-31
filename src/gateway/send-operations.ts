@@ -4,18 +4,18 @@ import type {
 	ICredentialDataDecryptedObject,
 	IDataObject,
 	IExecuteFunctions,
-	IHttpRequestOptions,
 	INodeExecutionData,
 	INodeProperties,
 } from 'n8n-workflow';
 
-import { arcConnection, httpTransport, rpcTransport } from '../../nodes/shared/arcConnection';
-import { forEachItem } from '../../nodes/shared/items';
 import { parseAddress } from '../core/address';
+import { arcConnection, httpTransport, rpcTransport } from '../core/connection';
+import type { HttpRequestOptions } from '../core/connection';
 import { formatAmount } from '../core/money';
 import { attempt, createRpcClient } from '../core/rpc';
 import { accountFromKey } from '../core/signer';
 import { createGatewayClient } from './gateway-client';
+import { forEachItem } from './items';
 import { DEFAULT_MAX_FEE, prepareWithdrawal, withdraw } from './withdraw';
 
 export const GET_GATEWAY_BALANCE = 'getGatewayBalance';
@@ -87,7 +87,7 @@ export async function runGatewayOperation(
 	credential: ICredentialDataDecryptedObject,
 ): Promise<INodeExecutionData[]> {
 	const { network, rpcUrl } = arcConnection(credential);
-	const httpRequest = async (request: IHttpRequestOptions) =>
+	const httpRequest = async (request: HttpRequestOptions) =>
 		await context.helpers.httpRequest(request);
 	const gateway = createGatewayClient(network.gatewayApiUrl, httpTransport(httpRequest));
 	const fail = (error: unknown) =>

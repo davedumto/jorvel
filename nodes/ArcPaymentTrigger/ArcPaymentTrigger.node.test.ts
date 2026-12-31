@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JsonRpcRequest } from '../../src/core/rpc';
 import { beforeMemoLog, memoLog, txHash } from '../../src/core/testing/fabricate';
 import { FakeChain } from '../../src/core/testing/fake-chain';
-import { rpcTransport } from '../shared/arcConnection';
+import { rpcTransport } from '../../src/core/connection';
 import { ArcPaymentTrigger } from './ArcPaymentTrigger.node';
 import { FakeSocket, network, payment, WATCHED } from './testing/harness';
 

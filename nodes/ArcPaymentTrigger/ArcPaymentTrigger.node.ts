@@ -8,10 +8,10 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 
+import { arcConnection, chainProblem, rpcTransport } from '../../src/core/connection';
+import type { ArcConnection } from '../../src/core/connection';
 import type { PaymentRecord } from '../../src/core/logs';
 import { attempt, createRpcClient, DEFAULT_CHUNK_SIZE } from '../../src/core/rpc';
-import { arcConnection, chainProblem, rpcTransport } from '../shared/arcConnection';
-import type { ArcConnection } from '../shared/arcConnection';
 import { PaymentMonitor } from './PaymentMonitor';
 import type { SocketLike } from './PaymentMonitor';
 import { preparePosition } from './position';

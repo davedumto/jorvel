@@ -8,8 +8,8 @@ import type {
 	IWebhookResponseData,
 } from 'n8n-workflow';
 
-import { arcConnection, httpTransport } from '../../../nodes/shared/arcConnection';
 import { parseAddress, toChecksumAddress } from '../../core/address';
+import { arcConnection, httpTransport } from '../../core/connection';
 import { formatAmount } from '../../core/money';
 import { attempt } from '../../core/rpc';
 import { calledUrl } from '../called-url';

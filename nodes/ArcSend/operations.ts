@@ -9,6 +9,8 @@ import type {
 } from 'n8n-workflow';
 
 import { parseAddress } from '../../src/core/address';
+import { arcConnection, chainProblem, rpcTransport } from '../../src/core/connection';
+import type { ArcConnection } from '../../src/core/connection';
 import { getBalances, getTransactionReport } from '../../src/core/reads';
 import { attempt, createRpcClient } from '../../src/core/rpc';
 import type { Attempt, RpcClient } from '../../src/core/rpc';
@@ -20,9 +22,7 @@ import {
 } from '../../src/core/send';
 import type { SendError, Transfer, TransferResult } from '../../src/core/send';
 import { accountFromKey } from '../../src/core/signer';
-import { arcConnection, chainProblem, rpcTransport } from '../shared/arcConnection';
-import type { ArcConnection } from '../shared/arcConnection';
-import { forEachItem } from '../shared/items';
+import { forEachItem } from '../../src/gateway/items';
 
 /** Connects, and refuses an endpoint that is on another network. */
 async function connect(

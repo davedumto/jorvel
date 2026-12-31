@@ -3,7 +3,7 @@ import type { Amount } from '../../src/core/money';
 import { parseAmount } from '../../src/core/money';
 import type { TokenSymbol } from '../../src/core/logs';
 import { DEFAULT_CHUNK_SIZE } from '../../src/core/rpc';
-import type { ArcConnection } from '../shared/arcConnection';
+import type { ArcConnection } from '../../src/core/connection';
 
 export interface TriggerParameters {
 	readonly watchedAddress: unknown;

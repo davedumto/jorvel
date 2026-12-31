@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { RpcTimeoutError } from '../../src/core/rpc';
-import { rpcTransport } from './arcConnection';
+import { rpcTransport } from './connection';
+import { RpcTimeoutError } from './rpc';
 
 const request = { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] } as const;
 

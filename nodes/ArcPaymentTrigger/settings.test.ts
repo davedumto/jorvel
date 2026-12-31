@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { NETWORKS } from '../../src/core/network';
-import { arcConnection } from '../shared/arcConnection';
+import { arcConnection } from '../../src/core/connection';
 import { settingsFor, WATCHED } from './testing/harness';
 
 const { mainnet, testnet } = NETWORKS;
