@@ -34,7 +34,7 @@ Set a **Price** (at least 0.000001 USDC), a **Description** and a **Reply Mode**
 - **One signature, one run.** A signature presented again, to any workflow, gets `409`, also while the first request is still being worked on. The one exception needs several n8n processes taking webhooks (queue mode): the same signature reaching two of them at the same instant, with a Gateway timeout at that moment, can run both for one charge.
 - **Other replies:** `503` means the payment could not be checked and nothing was charged: retry with the same signature. `502` means Circle gave no clear answer: the payer must not sign a new payment. n8n's log has a warning with the payer and the nonce, so that you can settle it by hand.
 - **Known limit: a signature is not tied to a workflow.** One that was never used can be spent on any of your workflows that asks the same price at the same receiving address. HTTPS keeps others from taking it on the way. If workflows must be kept apart, give them different prices or receiving addresses.
-- **Earnings are not credited at once.** Circle settles payments in batches: on testnet the Gateway balance rose about 11 minutes after the first payment.
+- **Earnings are not credited at once.** Circle settles payments in batches: on testnet the Gateway balance rose 10 to 20 minutes after the first payment.
 - **If the webhook does not register, check n8n's log.** n8n 3.8.4 reports a successful publish even when the node refuses its settings, such as a price of 0. The URL then answers `404` and nobody is charged. n8n 1.x shows the error instead. 3.8.4 also registers a webhook a few seconds after publishing.
 - The node keeps no record of payments: Circle's is the record.
 
@@ -79,6 +79,18 @@ CI runs all of these on Node 20, 22, 24 and 26 for every push and pull request.
 `--ignore-scripts` matters on Node 20: n8n's lint plugin depends on `isolated-vm`, which does not compile there, and none of these steps loads it.
 
 `scripts/testnet/send.mjs` sends testnet payments for live runs, and `scripts/testnet/buyer.mjs` pays a Pay-to-Run webhook with Circle's buyer client, a development dependency that is not in the package. Both keep throwaway keys in `~/.jorvel-testnet/`, outside the repo.
+
+### Mainnet
+
+```shell
+npm run test:mainnet                 # the tests, with mainnet's chain ID and addresses; all on fakes
+npm run build
+node scripts/mainnet/check.mjs       # read-only checks of Arc mainnet and Circle Gateway
+node scripts/mainnet/new-key.mjs     # a wallet for the demo; prints only its address
+node scripts/mainnet/demo.mjs run --sweep-to <address> --confirm-mainnet
+```
+
+**The demo moves real money.** It runs the package's nodes in a local n8n in Docker and goes through a payment in USDC and in EURC, a refund, a Pay-to-Run purchase and a Gateway withdrawal, then sends what is left to `--sweep-to`. Fund the demo wallet with 0.3 USDC and 0.1 EURC; about 0.03 USDC goes to fees. A step that fails stops the run; `demo.mjs sweep`, with the same options, then recovers the funds and is safe to run again. About 0.003 USDC stays in Gateway, less than the fee to withdraw it. Keys are kept in `~/.jorvel-mainnet/`, outside the repo. `--network testnet` rehearses the same steps with keys of its own, and `--pause` waits before each step.
 
 `src/core/`, and in `src/gateway/` everything but the Pay-to-Run node and Arc Send's two operations, must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
 

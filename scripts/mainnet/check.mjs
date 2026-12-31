@@ -3,17 +3,21 @@
 // build first:
 //
 //   npm run build && node scripts/mainnet/check.mjs
-import { createRequire } from 'node:module';
 import { createPublicClient, defineChain, formatUnits, http, parseAbi, size } from 'viem';
 
-const require = createRequire(import.meta.url);
-const built = (path) => require(`../../dist/${path}.js`);
-const { NETWORKS, EVENTS } = built('src/core/network');
-const { encodeIsBlacklisted } = built('src/core/abi');
-const { createRpcClient, readLogs, DEFAULT_CHUNK_SIZE } = built('src/core/rpc');
-const { createGatewayClient } = built('src/gateway/gateway-client');
-const { addressToBytes32, domainSeparator } = built('src/gateway/burn-intent');
-const { transferFilter } = built('nodes/ArcPaymentTrigger/payments');
+import {
+	DEFAULT_CHUNK_SIZE,
+	domainSeparator,
+	encodeIsBlacklisted,
+	EVENTS,
+	gatewayFor,
+	NETWORKS,
+	quoteWithdrawal,
+	readLogs,
+	rpcFor,
+	sleep,
+	transferFilter,
+} from './package.mjs';
 
 const mainnet = NETWORKS.mainnet;
 /** Nobody's key: what is asked about it must be empty. */
@@ -27,29 +31,14 @@ const chain = defineChain({
 });
 const viem = createPublicClient({ chain, transport: http() });
 
-const answered = async (response) => ({
-	status: response.status,
-	body: await response.json().catch(() => null),
-});
-const post = (url, body) =>
-	fetch(url, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body),
+const rpc = rpcFor(mainnet);
+const gateway = gatewayFor(mainnet);
+const get = async (path) => {
+	const response = await fetch(`${mainnet.gatewayApiUrl}${path}`, {
 		signal: AbortSignal.timeout(20_000),
 	});
-const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const rpc = createRpcClient({
-	transport: async (request) => answered(await post(mainnet.rpcUrl, request)),
-	sleep,
-});
-const gateway = createGatewayClient(mainnet.gatewayApiUrl, async ({ method, url, body }) =>
-	answered(
-		method === 'POST'
-			? await post(url, body)
-			: await fetch(url, { signal: AbortSignal.timeout(20_000) }),
-	),
-);
+	return { status: response.status, body: await response.json().catch(() => null) };
+};
 
 let failures = 0;
 async function check(name, run) {
@@ -129,7 +118,7 @@ await check('Gateway Wallet contract', async () => {
 await check('Gateway Minter contract', () => hasCode(mainnet.gatewayMinter));
 
 await check('Gateway API: its contracts', async () => {
-	const info = await answered(await fetch(`${mainnet.gatewayApiUrl}/v1/info`));
+	const info = await get('/v1/info');
 	const arc = info.body?.domains?.find((entry) => entry.domain === mainnet.cctpDomain);
 	expect(arc !== undefined, `domain ${mainnet.cctpDomain} is not listed (HTTP ${info.status})`);
 	const same = (a, b) => String(a).toLowerCase() === b.toLowerCase();
@@ -139,7 +128,7 @@ await check('Gateway API: its contracts', async () => {
 });
 
 await check('Gateway API: Nanopayments on Arc', async () => {
-	const supported = await answered(await fetch(`${mainnet.gatewayApiUrl}/v1/x402/supported`));
+	const supported = await get('/v1/x402/supported');
 	const kind = supported.body?.kinds?.find((entry) => entry.network === mainnet.networkId);
 	expect(kind !== undefined, `${mainnet.networkId} is not listed (HTTP ${supported.status})`);
 	const { extra } = kind;
@@ -167,23 +156,7 @@ await check('Gateway API: payment lookup', async () => {
 
 // A quote only: it takes no signature, and nothing can be withdrawn with it.
 await check('Gateway API: withdrawal fee quote for 0.01 USDC', async () => {
-	const owner = addressToBytes32(NOBODY);
-	const estimate = await gateway.estimate({
-		version: 1,
-		sourceDomain: mainnet.cctpDomain,
-		destinationDomain: mainnet.cctpDomain,
-		sourceContract: addressToBytes32(mainnet.gatewayWallet),
-		destinationContract: addressToBytes32(mainnet.gatewayMinter),
-		sourceToken: addressToBytes32(mainnet.usdc),
-		destinationToken: addressToBytes32(mainnet.usdc),
-		sourceDepositor: owner,
-		destinationRecipient: owner,
-		sourceSigner: owner,
-		destinationCaller: `0x${'0'.repeat(64)}`,
-		value: 10_000n,
-		salt: `0x${'1'.repeat(64)}`,
-		hookData: '0x',
-	});
+	const estimate = await quoteWithdrawal(mainnet, NOBODY);
 	return `fee ${formatUnits(estimate.fee.units, 6)} USDC, at most ${formatUnits(estimate.maxFee, 6)} USDC`;
 });
 
