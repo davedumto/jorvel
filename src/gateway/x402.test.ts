@@ -3,13 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { NETWORKS } from '../core/network';
 import {
 	encodeHeader,
+	lifetimeProblem,
 	MIN_VALIDITY_SECONDS,
 	parsePrice,
+	paymentProblem,
 	paymentRequired,
 	paymentRequirements,
 	readPayment,
-	requirementsProblem,
 } from './x402';
+import type { ReadPayment } from './x402';
+import { payer } from './testing/fake-nanopayments';
+import type { PaymentChanges } from './testing/fake-nanopayments';
 
 const SELLER = '0x3Ea511d054CeEBC85794977E9Ad63B63BE877C20';
 const requirements = paymentRequirements(NETWORKS.testnet, parsePrice('0.01'), SELLER);
@@ -21,7 +25,8 @@ const authorization = {
 	validBefore: String(1000 + MIN_VALIDITY_SECONDS),
 	nonce: `0x${'ab'.repeat(32)}`,
 };
-const PAYMENT = { x402Version: 2, payload: { authorization, signature: '0x1234' } };
+const accepted = { network: requirements.network, asset: requirements.asset };
+const PAYMENT = { x402Version: 2, accepted, payload: { authorization, signature: '0x1234' } };
 
 describe('the price', () => {
 	it.each([
@@ -53,14 +58,18 @@ describe('the headers', () => {
 });
 
 describe('reading a payment', () => {
-	it('keeps only the authorization and the signature', () => {
+	it('keeps the authorization and the signature, and what to check them against', () => {
 		const header = encodeHeader({
 			...PAYMENT,
-			accepted: { amount: '1' },
+			accepted: { ...accepted, amount: '1' },
 			resource: { url: 'https://elsewhere.example' },
 			payload: { ...PAYMENT.payload, authorization: { ...authorization, extra: 'x' } },
 		});
-		expect(readPayment(header)).toEqual({ authorization, signature: '0x1234' });
+		expect(readPayment(header)).toEqual({
+			signed: { authorization, signature: '0x1234' },
+			network: requirements.network,
+			asset: requirements.asset,
+		});
 	});
 
 	const withField = (field: string, value: unknown) => ({
@@ -73,6 +82,13 @@ describe('reading a payment', () => {
 		['a string', 'hello', 'not base64-encoded JSON'],
 		['version 1', { ...PAYMENT, x402Version: 1 }, 'version 2'],
 		['no payload', { x402Version: 2 }, 'no authorization'],
+		['no accepted option', { ...PAYMENT, accepted: undefined }, 'which network and asset'],
+		['no network', { ...PAYMENT, accepted: { asset: requirements.asset } }, 'which network'],
+		[
+			'an asset that is not text',
+			{ ...PAYMENT, accepted: { ...accepted, asset: 1 } },
+			'which network and asset',
+		],
 		[
 			'a null authorization',
 			{ x402Version: 2, payload: { authorization: null } },
@@ -101,17 +117,70 @@ describe('reading a payment', () => {
 	});
 });
 
-describe('what an authorization can pay for', () => {
-	it('pays when recipient, amount and lifetime match', () => {
-		expect(requirementsProblem(authorization, requirements, 1000.9)).toBeUndefined();
+describe('what a signed payment can pay for', () => {
+	const buyer = payer(`0x${'47'.repeat(32)}`);
+	const resource = {
+		url: 'https://a.example/pay',
+		description: 'One report',
+		mimeType: 'application/json' as const,
+	};
+	/** As the node reads it, signed by viem. */
+	const read = async (changes: PaymentChanges = {}) =>
+		readPayment(await buyer.sign(requirements, resource, changes)) as ReadPayment;
+
+	it('passes what was signed for these requirements', async () => {
+		expect(paymentProblem(await read(), requirements)).toBeUndefined();
 	});
 
-	it.each([
-		['address_mismatch', { to: `0x${'22'.repeat(20)}` }, 1000],
-		['amount_mismatch', { value: '10001' }, 1000],
-		['amount_mismatch', { value: '9999' }, 1000],
-		['authorization_validity_too_short', {}, 1001],
-	])('reports %s', (problem, change, now) => {
-		expect(requirementsProblem({ ...authorization, ...change }, requirements, now)).toBe(problem);
+	it('passes addresses written in another case', async () => {
+		const lower = await read({ accepted: { asset: requirements.asset.toLowerCase() } });
+		expect(paymentProblem(lower, { ...requirements, payTo: SELLER.toLowerCase() })).toBeUndefined();
+	});
+
+	it.each<[string, PaymentChanges]>([
+		['address_mismatch', { to: `0x${'22'.repeat(20)}` }],
+		['amount_mismatch', { value: '10001' }],
+		['amount_mismatch', { value: '9999' }],
+		['unsupported_network', { accepted: { network: 'eip155:1' } }],
+		['unsupported_asset', { accepted: { asset: `0x${'33'.repeat(20)}` } }],
+	])('reports %s', async (problem, changes) => {
+		expect(paymentProblem(await read(changes), requirements)).toBe(problem);
+	});
+
+	it.each(['from', 'validAfter', 'validBefore', 'nonce'] as const)(
+		'reports a signature that no longer covers %s',
+		async (field) => {
+			const { signed, ...rest } = await read();
+			const value = signed.authorization[field];
+			const changed =
+				field === 'from' || field === 'nonce'
+					? `${value.slice(0, -1)}${value.endsWith('1') ? '2' : '1'}`
+					: `${value}0`;
+			const authorization = { ...signed.authorization, [field]: changed };
+			const altered = { ...rest, signed: { ...signed, authorization } };
+
+			expect(paymentProblem(altered, requirements)).toBe('invalid_signature');
+		},
+	);
+
+	it.each(['validAfter', 'validBefore'] as const)(
+		'refuses a %s past the largest uint256',
+		async (field) => {
+			const { signed, ...rest } = await read();
+			const authorization = { ...signed.authorization, [field]: '9'.repeat(78) };
+			const altered = { ...rest, signed: { ...signed, authorization } };
+
+			expect(paymentProblem(altered, requirements)).toBe('invalid_payload');
+		},
+	);
+});
+
+describe('how long an authorization lasts', () => {
+	it('is enough at exactly 7 days', () => {
+		expect(lifetimeProblem(authorization, 1000.9)).toBeUndefined();
+	});
+
+	it('is too short a second under', () => {
+		expect(lifetimeProblem(authorization, 1001)).toBe('authorization_validity_too_short');
 	});
 });

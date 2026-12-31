@@ -1,12 +1,19 @@
 /**
  * Takes one Pay-to-Run payment. Circle is the record of what was paid: nothing is saved here.
- * The workflow runs only on the outcome "paid". No I/O of its own, and nothing from n8n.
+ * The workflow runs only on the outcome "paid". A payment that was not signed for this price is
+ * turned away before Circle hears of it. No I/O of its own, and nothing from n8n.
  */
 import { sameAddress } from '../core/address';
 import { attempt } from '../core/rpc';
 import type { GatewayClient, GatewayError, PaymentTransfer } from './gateway-client';
-import { requirementsProblem, X402_VERSION } from './x402';
-import type { PaymentPayload, PaymentRequirements, Resource, SignedPayment } from './x402';
+import { lifetimeProblem, paymentProblem, X402_VERSION } from './x402';
+import type {
+	PaymentPayload,
+	PaymentRequirements,
+	ReadPayment,
+	Resource,
+	SignedPayment,
+} from './x402';
 
 /** The statuses in which the payer's funds are committed. Any other value is not evidence. */
 const PAID_STATUSES = ['received', 'batched', 'confirmed', 'completed'];
@@ -20,8 +27,11 @@ export type PaymentOutcome =
 	| { readonly kind: 'refused'; readonly reason: string }
 	/** Another request is working on this signature right now. Nothing was done here. */
 	| { readonly kind: 'in progress' }
-	/** The lookup before settle failed, so nothing was sent to be charged. */
-	| { readonly kind: 'not checked'; readonly problem: string }
+	/**
+	 * Circle could not be asked, or would not act just now, and this request charged nothing. The
+	 * same signature is safe to send again.
+	 */
+	| { readonly kind: 'try again'; readonly problem: string }
 	/** It may have been charged. The payer must not sign another payment. */
 	| { readonly kind: 'unclear'; readonly problem: string };
 
@@ -43,6 +53,8 @@ function mayHaveActed(error: unknown): boolean {
 	return (error as GatewayError).refused !== true;
 }
 
+const TOO_MANY_REQUESTS = 429;
+
 /**
  * The signatures this process is working on. Circle cannot tell two requests with one signature
  * apart, so a request whose settle got no answer could take the other's charge for its own. Both
@@ -52,8 +64,13 @@ const inProgress = new Set<string>();
 
 export async function takePayment(
 	context: PaymentContext,
-	payment: SignedPayment,
+	read: ReadPayment,
 ): Promise<PaymentOutcome> {
+	// Before the signature is marked as taken: a forged request must not hold up its payer.
+	const wrong = paymentProblem(read, context.requirements);
+	if (wrong !== undefined) return { kind: 'refused', reason: wrong };
+
+	const payment = read.signed;
 	const { from, nonce } = payment.authorization;
 	const signature = `${context.requirements.network} ${from} ${nonce}`.toLowerCase();
 	if (inProgress.has(signature)) return { kind: 'in progress' };
@@ -90,12 +107,12 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 
 	// An earlier request may have used this signature. It never runs the workflow again.
 	const before = await lookUp();
-	if (!before.ok) return { kind: 'not checked', problem: reasonOf(before.error) };
+	if (!before.ok) return { kind: 'try again', problem: reasonOf(before.error) };
 	if (before.value.length > 0) return used(before.value[0]);
 
 	// After the lookup, so that an old signature that was used is not asked for again.
-	const problem = requirementsProblem(authorization, requirements, context.now);
-	if (problem !== undefined) return { kind: 'refused', reason: problem };
+	const expiring = lifetimeProblem(authorization, context.now);
+	if (expiring !== undefined) return { kind: 'refused', reason: expiring };
 
 	const first = await settle();
 	if (first.ok) {
@@ -103,10 +120,9 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 		const refused = first.value.reason;
 		const after = await lookUp();
 		if (!after.ok) {
-			return {
-				kind: 'unclear',
-				problem: `Gateway refused it (${refused}), and the lookup failed: ${reasonOf(after.error)}`,
-			};
+			const problem = `Gateway refused it (${refused}), and the lookup failed: ${reasonOf(after.error)}`;
+			const limited = (after.error as GatewayError).status === TOO_MANY_REQUESTS;
+			return { kind: limited ? 'try again' : 'unclear', problem };
 		}
 		if (after.value.length > 0) return used(after.value[0]);
 		// A nonce called used, with no record of it: asking for a new signature could charge twice.
@@ -118,18 +134,16 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 
 	// No clear answer. Send the same signature again: Gateway never charges one twice.
 	const second = await settle();
-	let secondAnswer: string;
-	if (second.ok) {
-		if (second.value.success) return { kind: 'paid', transferId: second.value.transferId };
-		secondAnswer = `Settle gave no answer, then ${second.value.reason}.`;
-	} else {
-		secondAnswer = reasonOf(second.error);
+	if (second.ok && second.value.success) {
+		return { kind: 'paid', transferId: second.value.transferId };
 	}
-	const after = await lookUp();
-	if (!after.ok) return { kind: 'unclear', problem: reasonOf(after.error) };
-	// This request's own settle may be what Circle recorded: run only on an exact, paid match. A
-	// record cannot be its own if Gateway refused to act on each try that got an error.
+	// Whether either request may have been taken. A 4xx, such as a rate limit, says it was not.
 	const sentIt = mayHaveActed(first.error) || (!second.ok && mayHaveActed(second.error));
+	const after = await lookUp();
+	if (!after.ok) {
+		return { kind: sentIt ? 'unclear' : 'try again', problem: reasonOf(after.error) };
+	}
+	// This request's own settle may be what Circle recorded: run only on an exact, paid match.
 	const own = after.value.find(
 		(transfer) =>
 			sentIt &&
@@ -139,5 +153,10 @@ async function takeAlone(context: PaymentContext, payment: SignedPayment): Promi
 	);
 	if (own !== undefined) return { kind: 'paid', transferId: own.id };
 	if (after.value.length > 0) return used(after.value[0]);
-	return { kind: 'unclear', problem: secondAnswer };
+	if (!second.ok) {
+		return { kind: sentIt ? 'unclear' : 'try again', problem: reasonOf(second.error) };
+	}
+	const { reason } = second.value;
+	if (!sentIt && reason !== 'nonce_already_used') return { kind: 'refused', reason };
+	return { kind: 'unclear', problem: `Settle gave no answer, then ${reason}.` };
 }

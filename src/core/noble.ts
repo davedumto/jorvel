@@ -11,12 +11,21 @@ export interface Secp256k1Signature {
 	readonly recovery: number;
 }
 
+/** A signature read back from its two numbers. */
+export interface ParsedSignature {
+	addRecoveryBit(bit: number): {
+		recoverPublicKey(hash: Uint8Array): { toRawBytes(isCompressed: boolean): Uint8Array };
+	};
+}
+
 export interface Noble {
 	readonly secp256k1: {
 		/** Signs a 32-byte hash, deterministically (RFC 6979), with a low s. */
 		sign(hash: Uint8Array, privateKey: Uint8Array): Secp256k1Signature;
 		getPublicKey(privateKey: Uint8Array, isCompressed?: boolean): Uint8Array;
 		readonly utils: { isValidPrivateKey(privateKey: Uint8Array): boolean };
+		/** Throws when r or s, 32 bytes each, is out of range. */
+		readonly Signature: { fromCompact(rAndS: Uint8Array): ParsedSignature };
 	};
 	readonly keccak_256: (data: Uint8Array) => Uint8Array;
 }

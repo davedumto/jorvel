@@ -93,16 +93,16 @@ function turnAway(
 				},
 				{ 'Retry-After': String(RETRY_AFTER_SECONDS) },
 			);
-		case 'not checked':
+		case 'try again':
 			context.logger.warn(
-				`Arc Pay-to-Run could not check a payment from ${from} (nonce ${nonce}): ${outcome.problem}`,
+				`Arc Pay-to-Run could not take a payment from ${from} (nonce ${nonce}) just now: ${outcome.problem}`,
 			);
 			return reply(
 				context,
 				503,
 				{
 					error:
-						'The payment could not be checked with Circle, so nothing was charged. Retry with the same payment signature.',
+						'The payment could not be checked or taken just now. Retry with the same payment signature, and do not sign a new one.',
 				},
 				{ 'Retry-After': String(RETRY_AFTER_SECONDS) },
 			);
@@ -133,8 +133,11 @@ async function handleRequest(context: IWebhookFunctions): Promise<IWebhookRespon
 		return askForPayment(context, requirements, resource);
 	}
 	const payment = readPayment(header);
-	// Not a 402: a payer who is asked to pay again might sign a second payment.
-	if ('problem' in payment) return reply(context, 400, { error: payment.problem });
+	// What cannot be read cannot have been charged, so the payer may sign again.
+	if ('problem' in payment) {
+		return askForPayment(context, requirements, resource, payment.problem);
+	}
+	const { authorization } = payment.signed;
 
 	const gateway = createGatewayClient(
 		network.gatewayApiUrl,
@@ -147,10 +150,10 @@ async function handleRequest(context: IWebhookFunctions): Promise<IWebhookRespon
 	if (outcome.kind === 'refused') {
 		return askForPayment(context, requirements, resource, outcome.reason);
 	}
-	if (outcome.kind !== 'paid') return turnAway(context, outcome, payment.authorization);
+	if (outcome.kind !== 'paid') return turnAway(context, outcome, authorization);
 
 	const paid = {
-		payer: toChecksumAddress(payment.authorization.from),
+		payer: toChecksumAddress(authorization.from),
 		amount: formatAmount(price),
 		network: requirements.network,
 		transferId: outcome.transferId,

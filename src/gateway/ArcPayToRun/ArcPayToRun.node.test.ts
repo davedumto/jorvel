@@ -313,22 +313,26 @@ describe('what the payer cannot change', () => {
 		expect(paymentRequirements.payTo).toBe(SELLER);
 	});
 
-	it.each<[string, PaymentChanges, string]>([
-		['a lower price', { value: '1', accepted: { amount: '1' } }, 'amount_mismatch'],
-		['another recipient', { to: OTHER_BUYER.address }, 'address_mismatch'],
-		['an expiring authorization', { validFor: 3600 }, 'authorization_validity_too_short'],
+	const LOOKUP = ['GET /v1/x402/transfers'];
+
+	it.each<[string, PaymentChanges, string, string[]]>([
+		['a lower price', { value: '1', accepted: { amount: '1' } }, 'amount_mismatch', []],
+		['another recipient', { to: OTHER_BUYER.address }, 'address_mismatch', []],
+		// Looked up first: a signature that was used must be called used, however old.
+		['an expiring authorization', { validFor: 3600 }, 'authorization_validity_too_short', LOOKUP],
 		[
 			'one second short of 7 days',
 			{ validFor: SEVEN_DAYS - 1 },
 			'authorization_validity_too_short',
+			LOOKUP,
 		],
-	])('%s is refused without asking Gateway to charge it', async (_name, changes, reason) => {
+	])('%s is refused without asking Gateway to charge it', async (_name, changes, reason, asked) => {
 		const { gateway, call, sign } = setup();
 		const answer = await call({ signature: await sign(changes) });
 
 		expect(answer.status).toBe(402);
 		expect(answer.run).toBeUndefined();
-		expect(settles(gateway)).toBe(0);
+		expect(gateway.requests).toEqual(asked);
 		expect(decode(answer.headers['PAYMENT-REQUIRED'])).toMatchObject({ error: reason });
 		expect(decode(answer.headers['PAYMENT-RESPONSE'])).toEqual({
 			success: false,
@@ -344,7 +348,7 @@ describe('what the payer cannot change', () => {
 		expect(answer.run).toBeDefined();
 	});
 
-	it('the payer: a signature from another key is refused by Gateway', async () => {
+	it('the payer: a signature from another key is refused before Gateway hears of it', async () => {
 		const { gateway, call, sign } = setup();
 		const forged = decode(await sign({}, OTHER_BUYER));
 		forged.payload.authorization.from = BUYER.address;
@@ -355,15 +359,16 @@ describe('what the payer cannot change', () => {
 		expect(answer.status).toBe(402);
 		expect(answer.json?.error).toBe('invalid_signature');
 		expect(answer.run).toBeUndefined();
-		expect(gateway.transfers).toEqual([]);
+		expect(gateway.requests).toEqual([]);
 	});
 
-	it('a header that cannot be read is a bad request, not a new request to pay', async () => {
+	it('a header that cannot be read is asked to pay again, having charged nothing', async () => {
 		const { gateway, call } = setup();
 		const answer = await call({ signature: 'not a payment' });
 
-		expect(answer.status).toBe(400);
-		expect(answer.headers['PAYMENT-REQUIRED']).toBeUndefined();
+		expect(answer.status).toBe(402);
+		expect(answer.json?.error).toContain('base64');
+		expect(answer.headers['PAYMENT-REQUIRED']).toBeDefined();
 		expect(answer.run).toBeUndefined();
 		expect(gateway.requests).toEqual([]);
 	});

@@ -10,7 +10,13 @@ import { NETWORKS } from './network';
 import { secp256k1 } from './noble';
 import { encodeRlp } from './rlp';
 import type { RlpItem } from './rlp';
-import { accountFromKey, addressFromPublicKey, signTransaction, SignerError } from './signer';
+import {
+	accountFromKey,
+	addressFromPublicKey,
+	recoverAddress,
+	signTransaction,
+	SignerError,
+} from './signer';
 import type { TransactionRequest } from './signer';
 import { seededRandom } from './testing/random';
 
@@ -208,6 +214,41 @@ describe('the key and its address', () => {
 		} finally {
 			(secp256k1 as { sign: unknown }).sign = sign;
 		}
+	});
+});
+
+describe('recovering the signer of a digest', () => {
+	const account = privateKeyToAccount(hex(hexToBytes(KEY)));
+
+	it('finds the address viem signed with, for either way of writing the last byte', async () => {
+		const random = seededRandom('recovery');
+		for (let count = 0; count < 50; count += 1) {
+			const digest = random.bytes(32);
+			const signature = await account.sign({ hash: hex(digest) });
+			expect(recoverAddress(digest, signature)).toBe(account.address);
+
+			const v = parseInt(signature.slice(-2), 16);
+			const short = `${signature.slice(0, -2)}0${v - 27}`;
+			expect(recoverAddress(digest, short)).toBe(account.address);
+		}
+	});
+
+	it('finds another address for another digest', async () => {
+		const signature = await account.sign({ hash: `0x${'11'.repeat(32)}` });
+		const other = recoverAddress(hexToBytes(`0x${'22'.repeat(32)}`), signature);
+		expect(other).not.toBe(account.address);
+	});
+
+	it.each([
+		['nothing', '0x'],
+		['64 bytes', `0x${'11'.repeat(64)}`],
+		['66 bytes', `0x${'11'.repeat(66)}`],
+		['zeros', `0x${'00'.repeat(65)}`],
+		['numbers past the curve order', `0x${'ff'.repeat(64)}1b`],
+		['a last byte that is no parity', `0x${'11'.repeat(64)}05`],
+		['text that is not hex', `0x${'zz'.repeat(65)}`],
+	])('says that %s is no signature', (_name, signature) => {
+		expect(recoverAddress(new Uint8Array(32).fill(7), signature)).toBeUndefined();
 	});
 });
 

@@ -9,7 +9,8 @@
  * The domain has a name and a version only: no chain ID and no contract address. The network is
  * fixed by the contract and token addresses inside the signed fields.
  */
-import { bytesToHex, concatBytes, hexToBytes, uintWord, utf8ToBytes } from '../core/bytes';
+import { bytesToHex, concatBytes, hexToBytes, uintWord } from '../core/bytes';
+import { addressWord, hashText, structHash, typedDataDigest } from '../core/eip712';
 import { keccak_256 } from '../core/noble';
 import type { Account } from '../core/signer';
 
@@ -46,10 +47,6 @@ const TRANSFER_SPEC_TYPE =
 // EIP-712 writes the types a struct refers to after its own.
 const BURN_INTENT_TYPE = `BurnIntent(uint256 maxBlockHeight,uint256 maxFee,TransferSpec spec)${TRANSFER_SPEC_TYPE}`;
 
-const hashText = (text: string) => keccak_256(utf8ToBytes(text));
-const struct = (type: string, ...words: Uint8Array[]) =>
-	keccak_256(concatBytes(hashText(type), ...words));
-
 function bytes32(value: string): Uint8Array {
 	const bytes = hexToBytes(value);
 	if (bytes.length !== 32) throw new Error('Expected 32 bytes.');
@@ -58,18 +55,16 @@ function bytes32(value: string): Uint8Array {
 
 /** An address as the 32-byte value that a TransferSpec carries. */
 export function addressToBytes32(address: string): string {
-	const bytes = hexToBytes(address.toLowerCase());
-	if (bytes.length !== 20) throw new Error(`Not an address: "${address}".`);
-	return `0x${'0'.repeat(24)}${address.slice(2).toLowerCase()}`;
+	return bytesToHex(addressWord(address));
 }
 
 export function domainSeparator(): Uint8Array {
-	return struct(DOMAIN_TYPE, hashText(DOMAIN.name), hashText(DOMAIN.version));
+	return structHash(DOMAIN_TYPE, hashText(DOMAIN.name), hashText(DOMAIN.version));
 }
 
 function transferSpecStructHash(spec: TransferSpec): Uint8Array {
 	const uint = (value: number) => uintWord(BigInt(value));
-	return struct(
+	return structHash(
 		TRANSFER_SPEC_TYPE,
 		uint(spec.version),
 		uint(spec.sourceDomain),
@@ -125,13 +120,13 @@ export function transferSpecHash(spec: TransferSpec): string {
 
 /** The 32 bytes the owner's key signs. */
 export function burnIntentDigest(intent: BurnIntent): Uint8Array {
-	const intentHash = struct(
+	const intentHash = structHash(
 		BURN_INTENT_TYPE,
 		uintWord(intent.maxBlockHeight),
 		uintWord(intent.maxFee),
 		transferSpecStructHash(intent.spec),
 	);
-	return keccak_256(concatBytes(Uint8Array.of(0x19, 0x01), domainSeparator(), intentHash));
+	return typedDataDigest(domainSeparator(), intentHash);
 }
 
 /** The signature as Gateway takes it: 65 bytes as hex, r, s, then 27 or 28. */

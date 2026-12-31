@@ -4,9 +4,12 @@
  * https://developers.circle.com/gateway/nanopayments
  */
 import { sameAddress } from '../core/address';
+import { hexToBytes, uintWord } from '../core/bytes';
+import { addressWord, hashText, structHash, typedDataDigest } from '../core/eip712';
 import { parseAmount } from '../core/money';
 import type { Amount } from '../core/money';
 import type { Network } from '../core/network';
+import { recoverAddress } from '../core/signer';
 
 export const X402_VERSION = 2;
 /** Marks a payment option as one that Gateway settles. */
@@ -49,10 +52,17 @@ export interface Authorization {
 	readonly nonce: string;
 }
 
-/** The only two things taken from the payer. */
+/** The only two things taken from the payer that go on to Gateway. */
 export interface SignedPayment {
 	readonly authorization: Authorization;
 	readonly signature: string;
+}
+
+/** A payment as it arrived. The network and the asset are only checked, never passed on. */
+export interface ReadPayment {
+	readonly signed: SignedPayment;
+	readonly network: string;
+	readonly asset: string;
 }
 
 export interface PaymentPayload {
@@ -126,12 +136,16 @@ const FIELDS: ReadonlyArray<readonly [keyof Authorization, RegExp]> = [
 const SIGNATURE = /^0x([0-9a-fA-F]{2})+$/;
 
 /**
- * Reads a PAYMENT-SIGNATURE header. Everything but the authorization and its signature is dropped,
- * the payer's own idea of the price and the recipient included.
+ * Reads a PAYMENT-SIGNATURE header. Only the authorization and its signature are kept to be sent
+ * on: the payer's own idea of the resource and the price is dropped.
  */
-export function readPayment(header: string): SignedPayment | { readonly problem: string } {
+export function readPayment(header: string): ReadPayment | { readonly problem: string } {
 	const decoded = decodeHeader(header) as
-		| { x402Version?: unknown; payload?: { authorization?: unknown; signature?: unknown } }
+		| {
+				x402Version?: unknown;
+				accepted?: { network?: unknown; asset?: unknown };
+				payload?: { authorization?: unknown; signature?: unknown };
+		  }
 		| null
 		| undefined;
 	if (typeof decoded !== 'object' || decoded === null) {
@@ -156,20 +170,77 @@ export function readPayment(header: string): SignedPayment | { readonly problem:
 	if (typeof signature !== 'string' || !SIGNATURE.test(signature)) {
 		return { problem: 'The payment has no signature.' };
 	}
-	return { authorization: authorization as unknown as Authorization, signature };
+	const network = decoded.accepted?.network;
+	const asset = decoded.accepted?.asset;
+	if (typeof network !== 'string' || typeof asset !== 'string') {
+		return { problem: 'The payment does not say which network and asset it accepted.' };
+	}
+	return {
+		signed: { authorization: authorization as unknown as Authorization, signature },
+		network,
+		asset,
+	};
+}
+
+const DOMAIN_TYPE =
+	'EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)';
+const AUTHORIZATION_TYPE =
+	'TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)';
+/** One past the largest number a uint256 holds. */
+const UINT256_END = BigInt(`0x1${'0'.repeat(64)}`);
+
+/** What the payer's key signs: an EIP-3009 authorization, in the domain the 402 named. */
+function authorizationDigest(
+	authorization: Authorization,
+	{ network, extra }: PaymentRequirements,
+): Uint8Array {
+	const domain = structHash(
+		DOMAIN_TYPE,
+		hashText(extra.name),
+		hashText(extra.version),
+		uintWord(BigInt(network.slice(network.indexOf(':') + 1))),
+		addressWord(extra.verifyingContract),
+	);
+	const message = structHash(
+		AUTHORIZATION_TYPE,
+		addressWord(authorization.from),
+		addressWord(authorization.to),
+		uintWord(BigInt(authorization.value)),
+		uintWord(BigInt(authorization.validAfter)),
+		uintWord(BigInt(authorization.validBefore)),
+		hexToBytes(authorization.nonce),
+	);
+	return typedDataDigest(domain, message);
 }
 
 /**
- * Why this authorization cannot pay for these requirements, as one of Gateway's own reason codes,
- * or undefined when it can. `now` is in seconds.
+ * Why this payment cannot be one for these requirements, as one of Gateway's own reason codes, or
+ * undefined when it can. Everything here is decided without asking anyone, so that a request that
+ * was never signed for this price costs no call to Circle.
  */
-export function requirementsProblem(
-	authorization: Authorization,
+export function paymentProblem(
+	{ signed, network, asset }: ReadPayment,
 	requirements: PaymentRequirements,
-	now: number,
 ): string | undefined {
+	const { authorization, signature } = signed;
+	if (network !== requirements.network) return 'unsupported_network';
+	if (!sameAddress(asset, requirements.asset)) return 'unsupported_asset';
 	if (!sameAddress(authorization.to, requirements.payTo)) return 'address_mismatch';
 	if (BigInt(authorization.value) !== BigInt(requirements.amount)) return 'amount_mismatch';
+	const { validAfter, validBefore } = authorization;
+	if (BigInt(validAfter) >= UINT256_END || BigInt(validBefore) >= UINT256_END) {
+		return 'invalid_payload';
+	}
+	const signer = recoverAddress(authorizationDigest(authorization, requirements), signature);
+	if (signer === undefined || !sameAddress(signer, authorization.from)) return 'invalid_signature';
+	return undefined;
+}
+
+/**
+ * Whether the authorization lasts long enough to be charged. Apart from the other checks, because
+ * one that was used already must be called used, however old it has grown. `now` is in seconds.
+ */
+export function lifetimeProblem(authorization: Authorization, now: number): string | undefined {
 	if (BigInt(authorization.validBefore) < BigInt(Math.floor(now) + MIN_VALIDITY_SECONDS)) {
 		return 'authorization_validity_too_short';
 	}

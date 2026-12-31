@@ -38,6 +38,24 @@ export function addressFromPublicKey(uncompressed: Uint8Array): string {
 	return toChecksumAddress(bytesToHex(keccak_256(uncompressed.slice(1)).slice(-20)));
 }
 
+/**
+ * The address whose key made this signature over a 32-byte digest, or undefined when it is no
+ * signature at all. The 65 bytes are r, s, then 27 or 28, or 0 or 1.
+ */
+export function recoverAddress(digest: Uint8Array, signature: string): string | undefined {
+	try {
+		const bytes = hexToBytes(signature);
+		if (bytes.length !== 65) return undefined;
+		const v = bytes[64];
+		const key = secp256k1.Signature.fromCompact(bytes.slice(0, 64))
+			.addRecoveryBit(v >= 27 ? v - 27 : v)
+			.recoverPublicKey(digest);
+		return addressFromPublicKey(key.toRawBytes(false));
+	} catch {
+		return undefined;
+	}
+}
+
 export function accountFromKey(privateKey: unknown): Account {
 	const text = typeof privateKey === 'string' ? privateKey.trim() : '';
 	if (text === '') throw new SignerError('The credential has no private key.');
