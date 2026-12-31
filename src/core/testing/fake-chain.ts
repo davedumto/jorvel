@@ -47,6 +47,7 @@ const calls = parseAbi([
 	'function balanceOf(address owner)',
 	'function isBlacklisted(address account)',
 	'function memo(address target, bytes data, bytes32 memoId, bytes memoData)',
+	'function isTransferSpecHashUsed(bytes32 transferSpecHash)',
 ]);
 const network = NETWORKS.testnet;
 const SCALE = BigInt(10) ** BigInt(12);
@@ -139,6 +140,8 @@ export class FakeChain {
 	readonly blocked = { USDC: new Set<string>(), EURC: new Set<string>() };
 	/** Behaviour of the next transactions sent, in order. */
 	readonly sends: SendBehaviour[] = [];
+	/** Withdrawals the Gateway Minter has minted, by transfer spec hash. */
+	private readonly minted = new Set<string>();
 	/** Every raw transaction received, duplicates included. */
 	readonly broadcasts: string[] = [];
 	gasPrice = BigInt(25_000_000_000);
@@ -180,6 +183,25 @@ export class FakeChain {
 			usdc: (this.native.get(key(address)) ?? ZERO) / SCALE,
 			eurc: this.eurc.get(key(address)) ?? ZERO,
 		};
+	}
+
+	/** Circle's mint of a withdrawal: a new block with the Minter's AttestationUsed event. */
+	mintWithdrawal(transferSpecHash: string, recipient: string, transactionHash: string): void {
+		this.head += ONE;
+		this.minted.add(transferSpecHash.toLowerCase());
+		this.logs.push({
+			address: network.gatewayMinter,
+			topics: [
+				EVENTS.attestationUsed.topic,
+				addressTopic(network.usdc),
+				addressTopic(recipient),
+				transferSpecHash.toLowerCase(),
+			],
+			data: '0x',
+			blockNumber: quantity(this.head),
+			logIndex: '0x0',
+			transactionHash,
+		});
 	}
 
 	/** The successful token movements in blocks, in order: what was really paid. */
@@ -346,6 +368,11 @@ export class FakeChain {
 		if (call.functionName === 'balanceOf') {
 			const held = this.held(call.args[0]);
 			return this.answer(request, `0x${word(symbol === 'USDC' ? held.usdc : held.eurc)}`);
+		}
+		if (call.functionName === 'isTransferSpecHashUsed') {
+			// An address with no contract answers "0x".
+			if (key(to) !== key(network.gatewayMinter)) return this.answer(request, '0x');
+			return this.answer(request, `0x${word(this.minted.has(call.args[0]) ? 1 : 0)}`);
 		}
 		if (call.functionName === 'isBlacklisted') {
 			return this.answer(request, `0x${word(this.blocked[symbol].has(key(call.args[0])) ? 1 : 0)}`);

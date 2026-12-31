@@ -8,6 +8,7 @@
  */
 import { encodeBalanceOf, encodeIsBlacklisted, encodeMemoCall, encodeTransfer } from './abi';
 import { isZeroAddress, parseAddress, sameAddress } from './address';
+import { windowStart } from './blocks';
 import { bytesToHex, utf8ToBytes } from './bytes';
 import { decodeTransfers } from './logs';
 import type { TokenSymbol } from './logs';
@@ -33,8 +34,6 @@ const REBROADCAST_EVERY = 5;
 const REPLACED_RECHECK_MS = 2000;
 /** How often a payment is signed again because another transaction took its nonce. */
 const MAX_NONCES = 3;
-/** Blocks used to measure how fast blocks arrive, to turn the search window into a block range. */
-const BLOCK_SAMPLE = BigInt(10_000);
 const NO_MEMO_ID = `0x${'0'.repeat(64)}`;
 const ZERO = BigInt(0);
 const ONE = BigInt(1);
@@ -49,6 +48,9 @@ export class SendError extends Error {
 		this.name = 'SendError';
 	}
 }
+
+/** A payment the run did not attempt, because an earlier one is not confirmed. */
+export class NotTriedError extends SendError {}
 
 /** A payment as someone typed it. */
 export interface TransferInput {
@@ -183,28 +185,10 @@ export async function startRun(
 		for (const log of logs) if (log.removed !== true) onChain.set(log.topics[3].toLowerCase(), log);
 	}
 
-	/** The first block of the search window. Block times are measured, not assumed. */
-	async function windowStart(latest: { number: bigint; timestamp: bigint }): Promise<bigint> {
-		const sampleAt = latest.number > BLOCK_SAMPLE ? latest.number - BLOCK_SAMPLE : ZERO;
-		const sample = await client.getBlock(sampleAt);
-		const blocks = latest.number - sample.number;
-		const seconds = latest.timestamp - sample.timestamp;
-		const lookback = BigInt(Math.ceil(context.lookbackSeconds));
-		const target = latest.timestamp - lookback;
-		// 5% more than the measured rate asks for. A young chain has no rate to measure.
-		const back =
-			seconds > ZERO ? (lookback * blocks * BigInt(105)) / (seconds * BigInt(100)) : blocks;
-		let from = latest.number > back ? latest.number - back : ZERO;
-		const step = back / BigInt(4) + ONE;
-		while (from > ZERO && (await client.getBlock(from)).timestamp > target) {
-			from = from > step ? from - step : ZERO;
-		}
-		return from;
-	}
-
 	if (references.length > 0) {
 		const latest = await client.getBlock();
-		await searchMemos(references.map(memoIdOf), await windowStart(latest), latest.number);
+		const from = await windowStart(client, latest, context.lookbackSeconds);
+		await searchMemos(references.map(memoIdOf), from, latest.number);
 		searchedTo = latest.number;
 	}
 
@@ -389,7 +373,7 @@ export async function startRun(
 			if (log !== undefined) return earlierTransfer(log);
 		}
 		if (unconfirmed !== undefined) {
-			throw new SendError(
+			throw new NotTriedError(
 				`Not sent: the earlier payment ${unconfirmed} is not confirmed yet, and payments go one at a time. Check it, then run again.`,
 				unconfirmed,
 			);

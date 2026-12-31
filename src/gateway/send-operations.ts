@@ -4,18 +4,19 @@ import type {
 	ICredentialDataDecryptedObject,
 	IDataObject,
 	IExecuteFunctions,
+	IHttpRequestOptions,
 	INodeExecutionData,
 	INodeProperties,
 } from 'n8n-workflow';
 
-import { arcConnection, httpTransport } from '../../nodes/shared/arcConnection';
+import { arcConnection, httpTransport, rpcTransport } from '../../nodes/shared/arcConnection';
 import { forEachItem } from '../../nodes/shared/items';
 import { parseAddress } from '../core/address';
 import { formatAmount } from '../core/money';
-import { attempt } from '../core/rpc';
+import { attempt, createRpcClient } from '../core/rpc';
 import { accountFromKey } from '../core/signer';
 import { createGatewayClient } from './gateway-client';
-import { prepareWithdrawal, withdraw } from './withdraw';
+import { DEFAULT_MAX_FEE, prepareWithdrawal, withdraw } from './withdraw';
 
 export const GET_GATEWAY_BALANCE = 'getGatewayBalance';
 export const WITHDRAW_FROM_GATEWAY = 'withdrawFromGateway';
@@ -51,6 +52,33 @@ export const gatewayProperties: INodeProperties[] = [
 			'USDC to withdraw to the receiving address, as a decimal string. The fee is taken from the Gateway balance on top of it.',
 		displayOptions: { show: { operation: [WITHDRAW_FROM_GATEWAY] } },
 	},
+	{
+		displayName: 'Additional Fields',
+		name: 'withdrawFields',
+		type: 'collection',
+		placeholder: 'Add field',
+		default: {},
+		displayOptions: { show: { operation: [WITHDRAW_FROM_GATEWAY] } },
+		options: [
+			{
+				displayName: 'Maximum Fee',
+				name: 'maxFee',
+				type: 'string',
+				default: DEFAULT_MAX_FEE,
+				description:
+					'The most USDC Circle may take for the withdrawal. Nothing is withdrawn when its quote is above this.',
+			},
+			{
+				displayName: 'Reference',
+				name: 'reference',
+				type: 'string',
+				default: '',
+				placeholder: 'payout-2027-01',
+				description:
+					'Set this on a withdrawal that must not happen twice. The same amount with the same reference is not withdrawn again.',
+			},
+		],
+	},
 ];
 
 export async function runGatewayOperation(
@@ -58,11 +86,10 @@ export async function runGatewayOperation(
 	operation: string,
 	credential: ICredentialDataDecryptedObject,
 ): Promise<INodeExecutionData[]> {
-	const { network } = arcConnection(credential);
-	const gateway = createGatewayClient(
-		network.gatewayApiUrl,
-		httpTransport(async (request) => await context.helpers.httpRequest(request)),
-	);
+	const { network, rpcUrl } = arcConnection(credential);
+	const httpRequest = async (request: IHttpRequestOptions) =>
+		await context.helpers.httpRequest(request);
+	const gateway = createGatewayClient(network.gatewayApiUrl, httpTransport(httpRequest));
 	const fail = (error: unknown) =>
 		new NodeOperationError(context.getNode(), (error as Error).message);
 
@@ -81,15 +108,23 @@ export async function runGatewayOperation(
 		receivingAddress: parseAddress(credential.receivingAddress, 'receiving address'),
 	}));
 	if (!ready.ok) throw fail(ready.error);
+	const client = createRpcClient({ transport: rpcTransport(httpRequest, rpcUrl), sleep });
 	const done: string[] = [];
 	return forEachItem(
 		context,
 		async (itemIndex): Promise<IDataObject> => {
-			const amount = prepareWithdrawal(context.getNodeParameter('withdrawAmount', itemIndex));
-			const result = await withdraw({ ...ready.value, gateway, network, sleep }, amount);
-			done.push(
-				`${result.amount} USDC (${result.status}, transfer ${result.transferId ?? 'none'})`,
+			const fields = context.getNodeParameter('withdrawFields', itemIndex, {}) as IDataObject;
+			const withdrawal = prepareWithdrawal({
+				amount: context.getNodeParameter('withdrawAmount', itemIndex),
+				maxFee: fields.maxFee,
+				reference: fields.reference,
+			});
+			const result = await withdraw(
+				{ ...ready.value, gateway, client, network, sleep },
+				withdrawal,
 			);
+			const trace = result.transferId ?? result.transactionHash ?? 'none';
+			done.push(`${result.amount} USDC (${result.status}, ${trace})`);
 			return { ...result };
 		},
 		() => (done.length === 0 ? undefined : `Already withdrawn in this run: ${done.join(', ')}.`),

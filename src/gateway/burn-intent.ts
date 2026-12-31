@@ -88,6 +88,41 @@ function transferSpecStructHash(spec: TransferSpec): Uint8Array {
 	);
 }
 
+/** A spec starts with these bytes: bytes4(keccak256("circle.gateway.TransferSpec")). */
+const TRANSFER_SPEC_MAGIC = '0xca85def7';
+
+/**
+ * How Gateway and its contracts identify a transfer: the keccak-256 of the packed encoding in
+ * lib/TransferSpec.sol, which is not the EIP-712 struct hash. Each hash can be minted once. It
+ * covers every field, so the same salt with another amount is another transfer.
+ */
+export function transferSpecHash(spec: TransferSpec): string {
+	const uint32 = (value: number) => uintWord(BigInt(value)).slice(28);
+	const hookData = hexToBytes(spec.hookData);
+	return bytesToHex(
+		keccak_256(
+			concatBytes(
+				hexToBytes(TRANSFER_SPEC_MAGIC),
+				uint32(spec.version),
+				uint32(spec.sourceDomain),
+				uint32(spec.destinationDomain),
+				bytes32(spec.sourceContract),
+				bytes32(spec.destinationContract),
+				bytes32(spec.sourceToken),
+				bytes32(spec.destinationToken),
+				bytes32(spec.sourceDepositor),
+				bytes32(spec.destinationRecipient),
+				bytes32(spec.sourceSigner),
+				bytes32(spec.destinationCaller),
+				uintWord(spec.value),
+				bytes32(spec.salt),
+				uint32(hookData.length),
+				hookData,
+			),
+		),
+	);
+}
+
 /** The 32 bytes the owner's key signs. */
 export function burnIntentDigest(intent: BurnIntent): Uint8Array {
 	const intentHash = struct(

@@ -80,4 +80,9 @@ export const EVENTS = {
 		signature: 'BeforeMemo(uint256)',
 		topic: '0xb252e055da754c72fbf7542cf424b190808a9b541e912894c5e15b4238c41501',
 	},
+	/** Circle's Gateway Minter: emitted by the mint of a withdrawal. The third indexed value is the spec hash. */
+	attestationUsed: {
+		signature: 'AttestationUsed(address,address,bytes32,uint32,bytes32,bytes32,uint256)',
+		topic: '0xbb312ce0cc311b2cb0746e09ccd2f91fdb9e2ac755d2f11c65300eb0d0fffd63',
+	},
 } as const;

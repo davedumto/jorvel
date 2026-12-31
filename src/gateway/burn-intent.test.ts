@@ -12,8 +12,10 @@ import {
 	domainSeparator,
 	DOMAIN,
 	signBurnIntent,
+	transferSpecHash,
 } from './burn-intent';
-import type { BurnIntent } from './burn-intent';
+import type { BurnIntent, TransferSpec } from './burn-intent';
+import { specHash } from './testing/fake-gateway';
 
 const hex = (bytes: Uint8Array) => bytesToHex(bytes) as `0x${string}`;
 
@@ -145,6 +147,54 @@ describe('what the owner signs to withdraw', () => {
 		const intent = randomIntent(seededRandom('short'));
 		expect(() => burnIntentDigest({ ...intent, spec: { ...intent.spec, salt: '0x12' } })).toThrow(
 			'32 bytes',
+		);
+	});
+});
+
+describe('the transfer spec hash', () => {
+	const owner = addressToBytes32('0x3Ea511d054CeEBC85794977E9Ad63B63BE877C20');
+	const testnet = NETWORKS.testnet;
+	const spec = (value: bigint): TransferSpec => ({
+		version: 1,
+		sourceDomain: 26,
+		destinationDomain: 26,
+		sourceContract: addressToBytes32(testnet.gatewayWallet),
+		destinationContract: addressToBytes32(testnet.gatewayMinter),
+		sourceToken: addressToBytes32(testnet.usdc),
+		destinationToken: addressToBytes32(testnet.usdc),
+		sourceDepositor: owner,
+		destinationRecipient: owner,
+		sourceSigner: owner,
+		destinationCaller: `0x${'0'.repeat(64)}`,
+		value,
+		salt: keccak256(toHex('salt-probe-1')),
+		hookData: '0x',
+	});
+
+	// Two withdrawals made on Arc testnet on 2026-12-31: each hash is in the Minter's event.
+	it.each([
+		[BigInt(10_000), '0xf241c1158067a2768d7a5fc024691adf9deb4cc4f8cf149cbf441760c5551f1c'],
+		[BigInt(20_000), '0xa538eb956329b5ac9c76515882e2ddf295bbea861f0c9b8c7e953e8b688d8cb2'],
+	])('is the hash testnet minted for %s base units', (value, hash) => {
+		expect(transferSpecHash(spec(value))).toBe(hash);
+	});
+
+	it('matches viem’s packed encoding on random specs', () => {
+		const random = seededRandom('spec-hash');
+		for (let round = 0; round < 200; round += 1) {
+			const { spec: any } = randomIntent(random);
+			const written = Object.fromEntries(
+				Object.entries(any).map(([name, value]) => [name, String(value)]),
+			);
+			// The fake encodes hook data of no length only.
+			const plain = { ...any, hookData: '0x' };
+			expect(transferSpecHash(plain)).toBe(specHash({ ...written, hookData: '0x' }));
+		}
+	});
+
+	it('covers the hook data and its length', () => {
+		expect(transferSpecHash({ ...spec(BigInt(1)), hookData: '0x00' })).not.toBe(
+			transferSpecHash(spec(BigInt(1))),
 		);
 	});
 });
