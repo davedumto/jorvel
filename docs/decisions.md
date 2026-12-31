@@ -152,3 +152,35 @@ No code or design change has been made for this.
 **Reason:** A saved nonce can be lost or overwritten, and does not show whether a run already started. Known limit: a payer who sends one signature to two workflows at the same instant, with a timeout at the same moment, can get one extra run at the same price.
 
 **Source:** `GET /v1/x402/transfers?nonce=…` (`SearchX402Transfers`) in Circle’s [Gateway Nanopayments API reference](https://developers.circle.com/openapi/gateway-nanopayments.yaml), and [Reconcile nanopayments as a seller](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation), which looks a payment up by nonce. Read on 2026-12-31.
+
+## 2026-12-31: The delivery guarantee and its protections
+
+**Decision:** A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded. Replay from block recovers it. Deactivation sets a stopped flag that a running scan checks before recording and before handing over each payment. A workflow may hold only one Arc Payment Trigger; this is a documented rule, not a check.
+
+**Reason:** A run can fail to be created without a crash. n8n does not expose a workflow’s nodes to a trigger, so a second trigger cannot be detected through the public interface.
+
+**Source:** `getWorkflow()` returns only ID, name and active flag; `getChildNodes` and `getParentNodes` start from a named node: `node-execution-context.ts` at [2.49.9](https://github.com/n8n-io/n8n/blob/n8n@2.49.9/packages/core/src/execution-engine/node-execution-context/node-execution-context.ts#L97-L170) and [1.123.113](https://github.com/n8n-io/n8n/blob/n8n@1.123.113/packages/core/src/execution-engine/node-execution-context/node-execution-context.ts#L86-L158), and `FunctionsBase` in `n8n-workflow`.
+
+## 2026-12-31: A replay value is applied once
+
+**Decision:** The trigger saves the Replay from block value it has applied, and applies the setting again only when the value changes.
+
+**Reason:** A node cannot clear its own setting, so a value left in place would replay after every restart.
+
+**Source:** Design review of 2026-12-31.
+
+## 2026-12-31: A failed lookup before settle means no settle
+
+**Decision:** Reply `503` with `Retry-After` and tell the payer to retry with the same signature.
+
+**Reason:** Without the lookup the node cannot tell whether the signature was used.
+
+**Source:** Design review of 2026-12-31.
+
+## 2026-12-31: Which Circle statuses mean paid
+
+**Decision:** `received`, `batched`, `confirmed` and `completed` are paid. `failed` and any unknown value are not paid.
+
+**Reason:** Gateway locks the payer’s funds when it accepts an authorization, and a `failed` transfer is never charged. Circle advises waiting for `confirmed` before accounting credit; the node runs on acceptance, as it already does when settle returns success.
+
+**Source:** The status list in the [Gateway Nanopayments API spec](https://developers.circle.com/openapi/gateway-nanopayments.yaml), [How batched settlement works](https://developers.circle.com/gateway-nanopayments/concepts/batched-settlement) and [Reconcile nanopayments as a seller](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation). Read on 2026-12-31.

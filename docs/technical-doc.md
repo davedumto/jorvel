@@ -95,8 +95,13 @@ The trigger runs these steps:
 1. On activation, check with `eth_chainId` that the RPC endpoint is on the chosen network, and refuse to activate if it is not. On the first activation, or after the network or watched address changes, save the latest block as the starting position before activation completes, so old payments start nothing.
 2. Open a WebSocket and call `eth_subscribe` twice: for `logs`, filtered to `Transfer` events to the watched address, and for `newHeads`. A transfer asks for a scan, and so does a 60-second timer. If no new block arrives for about 10 seconds, reconnect with a growing delay.
 3. Scan with `eth_getLogs` from the saved block, that block included, to the latest one. Only the system emitter (USDC) and the EURC contract are read, so a look-alike token is ignored.
-4. For each new payment at or over the owner’s minimum, in block and log order: record the payment’s position and `paymentKey` in static data, then start its workflow run, with a short pause between runs. n8n saves static data at the moment a run is emitted, without waiting for the save and before the run exists ([2.x](https://github.com/n8n-io/n8n/blob/n8n@2.49.9/packages/cli/src/workflows/triggers/trigger-execution-context.factory.ts#L211-L255), [1.x](https://github.com/n8n-io/n8n/blob/n8n@1.123.113/packages/cli/src/active-workflow-manager.ts#L383-L398)), so this is the only order in which the position survives a restart. A payment is missed only if n8n crashes between that save and the run being created. Every run carries a `paymentKey`, the transaction hash + ":" + the log index.
-5. When the workflow is deactivated, close the connection and stop scanning.
+4. For each new payment at or over the owner’s minimum, in block and log order: record the payment’s position and `paymentKey` in static data, then start its workflow run, with a short pause between runs. n8n saves static data at the moment a run is emitted, without waiting for the save and before the run exists ([2.x](https://github.com/n8n-io/n8n/blob/n8n@2.49.9/packages/cli/src/workflows/triggers/trigger-execution-context.factory.ts#L211-L255), [1.x](https://github.com/n8n-io/n8n/blob/n8n@1.123.113/packages/cli/src/active-workflow-manager.ts#L383-L398)), so this is the only order in which the position survives a restart. A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded. Replay from block recovers it. Every run carries a `paymentKey`, the transaction hash + ":" + the log index.
+5. When the workflow is deactivated, set a stopped flag, close the connection and stop scanning.
+
+Two protections keep the saved position right:
+
+- **Stopping.** Deactivation sets a stopped flag. A scan in progress checks it before recording and before handing over each payment, and stops if it is set.
+- **One Arc Payment Trigger per workflow.** Two in one workflow can erase each other’s saved position on n8n 2.x. n8n does not show a trigger the workflow’s nodes, only the workflow’s ID, name and active flag and the nodes connected to a named node ([2.x](https://github.com/n8n-io/n8n/blob/n8n@2.49.9/packages/core/src/execution-engine/node-execution-context/node-execution-context.ts#L97-L170), [1.x](https://github.com/n8n-io/n8n/blob/n8n@1.123.113/packages/core/src/execution-engine/node-execution-context/node-execution-context.ts#L86-L158)). The trigger therefore cannot refuse a second one, and the rule is stated here and in the node’s description.
 
 **Compatibility mode.** A setting switches the trigger to checking once a minute over HTTP, using the same catch-up code. It is for installations that block open connections, and it is the fallback if n8n declines to verify a trigger that holds a connection open. The trigger also switches to it by itself when Node has no built-in WebSocket client, as on Node 20 without a startup flag.
 
@@ -107,7 +112,7 @@ Design points, each tied to how Arc behaves ([EVM differences](https://docs.arc.
 - **No double counting.** An ERC-20 call also emits a 6-decimal `Transfer` from the token contract. The trigger ignores that emitter for USDC, so each movement is seen once ([USDC system events](https://docs.arc.io/arc/references/usdc-system-events)).
 - **Exact amounts.** The 18-decimal value is kept whole as a string, with a 6-decimal display value beside it. Truncating would under-credit very small payments.
 - **Ordering.** Arc blocks can share a timestamp, so payments are ordered by block number and log index.
-- **Replay from block.** A trigger setting, empty by default. When set, the next scan starts from that block, and the setting’s description tells the owner to clear it afterwards. Replays are safe because every run carries `paymentKey` and the example workflows skip keys already in the Data Table.
+- **Replay from block.** A trigger setting, empty by default. When set, the next scan starts from that block. The trigger saves the replay value it has applied, and applies the setting again only when its value changes, so a setting left in place does not replay after every restart. Its description tells the owner to clear it afterwards. Replays are safe because every run carries `paymentKey` and the example workflows skip keys already in the Data Table.
 - **Repeats.** A workflow that must act only once records handled `paymentKey`s and skips repeats, as the example order workflows do. The position is kept in flat top-level static data keys, because n8n does not save changes inside objects or arrays created while running ([source](https://github.com/n8n-io/n8n/blob/n8n@2.49.9/packages/workflow/src/observable-object.ts#L54-L73)).
 - **Minted USDC.** With Ignore minted USDC on, the default, a transfer from the zero address (a Gateway withdrawal or a bridge arrival) starts no run. A payer whose USDC arrives that way starts none either. Every run outputs `kind`: `transfer` or `mint`.
 - **Catching up.** After downtime or a dropped connection the trigger reads the missed range in chunks of 9,999 blocks, because Arc’s RPC refuses an `eth_getLogs` range over 10,000 blocks with error `-32012` ([RPC endpoints](https://docs.arc.io/arc/references/rpc-endpoints)). The chunk size is a setting for other providers, and the trigger halves it when it meets that error. Catch-up starts after activation has returned and pauses between requests, so a long gap does not hold up n8n’s start. A quiet trigger’s position is written only with its next payment, so after a restart it may read some empty blocks again.
@@ -131,7 +136,7 @@ Pay-to-run uses [Circle Gateway Nanopayments](https://developers.circle.com/gate
 1. A payer’s app or AI agent sends an HTTP request to the workflow’s webhook URL.
 2. The node answers `402 Payment Required`. A `PAYMENT-REQUIRED` header carries base64-encoded JSON whose `accepts` array states the price, the owner’s address and Arc as the network. Its `resource` names the webhook URL. The Gateway option is marked `extra.name = "GatewayWalletBatched"` ([x402 seller how-to](https://developers.circle.com/gateway/nanopayments/howtos/x402-seller)).
 3. The payer signs an EIP-3009 authorization off-chain, paying no gas, and repeats the request with it in the `PAYMENT-SIGNATURE` header.
-4. Before the first settle, the node looks the authorization’s nonce up at Circle ([Search x402 transfers](https://developers.circle.com/openapi/gateway-nanopayments.yaml), `GET /v1/x402/transfers?nonce=…`). If Circle already knows it, the workflow is not run, and the reply says that the signature was already used and the workflow was not run. If Circle does not know it, the node sends the payment to Gateway’s settle endpoint with requirements built only from its own settings, and includes `paymentPayload.resource`. The payer’s copy sets neither, so a payer cannot set the price or the recipient.
+4. Before the first settle, the node looks the authorization’s nonce up at Circle ([Search x402 transfers](https://developers.circle.com/openapi/gateway-nanopayments.yaml), `GET /v1/x402/transfers?nonce=…`). If Circle already knows it, the workflow is not run, and the reply says that the signature was already used and the workflow was not run. If Circle does not know it, the node sends the payment to Gateway’s settle endpoint with requirements built only from its own settings, and includes `paymentPayload.resource`. The payer’s copy sets neither, so a payer cannot set the price or the recipient. If the lookup itself fails, the node does not settle: it replies `503` with a `Retry-After` header and tells the payer to retry with the same signature.
 5. The payment counts as paid only when settle returns success. The node then starts the workflow with the payer’s address, amount, network and transfer ID, plus the original request body, and its reply carries a `PAYMENT-RESPONSE` header.
 6. Gateway settles the batch on-chain and credits the owner’s Gateway balance, which the owner withdraws with Arc Send.
 
@@ -140,10 +145,21 @@ Pay-to-run uses [Circle Gateway Nanopayments](https://developers.circle.com/gate
 **Unclear outcomes.** Circle is the record of what was paid. The node saves no nonces and keeps no ledger of payments.
 
 - If settle times out or errors, the node resends the same signature in the same request. Gateway never charges one signature twice.
-- If Circle then reports the signature used, the node looks the nonce up and starts the workflow only if payer, recipient and amount match.
+- If Circle then reports the signature used, the node looks the nonce up and starts the workflow only if payer, recipient and amount match and the transfer’s status means paid (below).
 - If Gateway rejects the payment for any reason, the node first looks the nonce up. It answers a fresh 402 only if Circle has no record of it.
 - If it still cannot tell, it replies with an error that says not to sign a new payment.
 - A signature used in an earlier request is found by the lookup before settle and never starts the workflow again. The reply says it was already used, not a new 402.
+
+**Which statuses mean paid.** An already-used signature starts a run only if Circle’s transfer status shows the payer’s funds are committed. The statuses are those in Circle’s [Gateway Nanopayments API spec](https://developers.circle.com/openapi/gateway-nanopayments.yaml).
+
+| Circle status | Counts as | Why |
+| --- | --- | --- |
+| `received` | Paid | Accepted. Gateway locks the payer’s funds when it accepts an authorization ([batched settlement](https://developers.circle.com/gateway-nanopayments/concepts/batched-settlement)) |
+| `batched` | Paid | Included in a batch; funds stay locked |
+| `confirmed` | Paid | Confirmed onchain |
+| `completed` | Paid | Fully complete |
+| `failed` | Not paid | Failed transfers are never charged ([reconciliation how-to](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation)) |
+| Any other value | Not paid | An unknown status is not evidence of payment |
 
 **Known limit.** A payer who sends one signature to two workflows at the same instant, with a timeout at the same moment, can get one extra run at the same price.
 
@@ -201,7 +217,10 @@ Only Arc Send needs a secret. The two triggers work from the owner’s public ad
 | RPC refuses a block range (`-32012`) | Halves the chunk and retries |
 | WebSocket closes or goes quiet | Reconnects with a growing delay; the timer keeps scanning meanwhile |
 | RPC endpoint is on another network | Refuses to activate |
-| n8n crashes between the trigger’s save and the run being created | That payment gets no run. Replay from block reads it again |
+| n8n crashes, or fails to create the run, after the payment was recorded | That payment gets no run. Replay from block recovers it |
+| The workflow is deactivated during a scan | Stops before recording or handing over the next payment |
+| Replay from block is left set | Applies it once, and again only when its value changes |
+| A workflow holds a second Arc Payment Trigger | Cannot detect it; the doc and the node’s description forbid it |
 | A look-alike token reaches the watched address | Ignores it |
 | Workflow fails on a payment from the trigger | The run stays in n8n’s execution list to be retried; the trigger does not start it again |
 | Send priced under Arc’s fee floor | Never happens by design: the node reads the current gas price and sets the maximum fee at or above 20 Gwei, because Arc silently drops anything lower |
@@ -212,7 +231,9 @@ Only Arc Send needs a secret. The two triggers work from the owner’s public ad
 | Send with no receipt in time | Rebroadcasts the same bytes, then reports unknown with the transaction hash |
 | Payment reference already sent | Returns the earlier transfer and signs nothing |
 | Gateway rejects a payment for any reason | Looks the nonce up. Answers 402 again with the reason only if Circle has no record of it; otherwise replies that the signature was already used and does not run |
-| Gateway settle times out or errors | Resends the same signature in the same request. If Circle then reports it used, looks it up and runs only if payer, recipient and amount match. Never asks the payer to sign a new one |
+| Gateway settle times out or errors | Resends the same signature in the same request. If Circle then reports it used, looks it up and runs only if payer, recipient and amount match and the status means paid. Never asks the payer to sign a new one |
+| The nonce lookup before settle fails | Does not settle. Replies `503` with `Retry-After`; the payer retries with the same signature |
+| An already-used signature has a `failed` or unknown status | Treats it as not paid and does not run |
 | Workflow fails after payment | The payment stays settled. The transfer ID and payer are in the trigger output, so an error branch in the same workflow can refund with Arc Send. n8n’s separate error workflow does not receive them |
 | Pay-to-Run workflow runs past 100 seconds on n8n Cloud | In receipt mode the payer already holds a receipt. In wait mode the payer gets a timeout while the workflow runs on and the payment stays settled; nothing refunds it by itself |
 | The same payment is presented twice | The lookup before settle finds it: replies that the signature was already used and does not run |
@@ -231,7 +252,7 @@ Arc and Circle Gateway ship as one package, as one company’s payment stack. Th
 The package is built in TypeScript with n8n’s `n8n-node` tool. The triggers use the programmatic style, which n8n requires for trigger nodes.
 
 1. **Unit tests** (Vitest, since n8n’s lint rejects Node’s built-in test runner in TypeScript tests), against a fake RPC, a scripted chain and a fake Gateway that fail on demand:
-    - decoding recorded testnet logs: an 18-decimal native transfer, an ERC-20 call that emits both logs, an EURC transfer, a look-alike token and two memos in one transaction
+    - decoding recorded testnet logs (an 18-decimal native transfer, an ERC-20 call that emits both logs, an EURC transfer and a memo transfer), and fabricated logs for a look-alike token and two memos in one transaction
     - the trigger: a restart during catch-up, a dropped socket and a rate-limited RPC, with the position recorded before each run, Replay from block, and any repeat carrying the same `paymentKey`
     - sending: a lost reply, a timeout, a nonce clash, a reused payment reference and balances at the exact limit
     - signatures checked against viem and ethers
@@ -284,6 +305,7 @@ Circle
 - [Facilitator integration](https://developers.circle.com/gateway/nanopayments/howtos/facilitator-integration)
 - [Gateway Nanopayments API reference](https://developers.circle.com/openapi/gateway-nanopayments.yaml), read on 31 December 2026
 - [Reconcile nanopayments as a seller](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation), read on 31 December 2026
+- [How batched settlement works](https://developers.circle.com/gateway-nanopayments/concepts/batched-settlement), read on 31 December 2026
 - [Gateway forwarding service](https://developers.circle.com/gateway/references/forwarding-service)
 - [Gateway fees](https://developers.circle.com/gateway/references/fees)
 
