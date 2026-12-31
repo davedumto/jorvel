@@ -60,7 +60,7 @@ The package ships two trigger nodes, one action node and one credential type.
 | Arc Payment Trigger | Streaming trigger with a polling fallback | Watched address, token (USDC, EURC or both), minimum amount, optional memo filter, Ignore minted USDC (on by default), Replay from block (empty by default) | One workflow run per payment: transaction hash, block number, sender, recipient, token, amount (decimal string, raw integer and its decimals), memo if present, `kind` (`transfer` or `mint`), `paymentKey`, explorer link |
 | Arc Pay-to-Run | Webhook trigger | Price in USDC, description shown to the payer, reply mode (receipt or wait) | One run per paid request: payer address, amount, network, Circle transfer ID, and the request body the payer sent |
 | Arc Send | Action | Operation (send, get balance, get transaction, get Gateway balance, withdraw from Gateway), recipient, token, amount, optional memo, optional payment reference | Transaction hash, block number, fee paid in USDC, status (sent, already sent or unknown), explorer link |
-| Arc account | Credential | Network (mainnet or testnet), RPC URL, receiving address, private key (needed only to send or withdraw) | Nothing; the three nodes read it |
+| Arc account | Credential | Network (mainnet or testnet), RPC URL, WebSocket URL (optional), receiving address, private key (needed only to send or withdraw) | Nothing; the three nodes read it |
 
 One money module handles every amount: exact integers with their decimals, written in one standard form (such as `5.004217`), never floating-point numbers, so no step can round a payment.
 

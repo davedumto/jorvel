@@ -120,14 +120,14 @@ export interface RpcClient {
 	getLogs(filter: LogFilter): Promise<RawLog[]>;
 }
 
-type Attempt<T> = { ok: true; value: T } | { ok: false; error: unknown };
+export type Attempt<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 /**
  * Returns a failure as a value, so it can be rethrown with its own type outside a catch block.
  * n8n's lint refuses a throw inside one, and core cannot use n8n's error classes: the nodes wrap
  * these errors in NodeApiError.
  */
-async function attempt<T>(run: () => Promise<T>): Promise<Attempt<T>> {
+export async function attempt<T>(run: () => Promise<T>): Promise<Attempt<T>> {
 	try {
 		return { ok: true, value: await run() };
 	} catch (error) {
@@ -273,22 +273,28 @@ export interface RangeReadOptions {
 	readonly pauseMs?: number;
 }
 
+export interface LogChunk {
+	/** The last block this chunk covers. */
+	readonly toBlock: bigint;
+	/** In block and log-index order. */
+	readonly logs: RawLog[];
+}
+
 /**
- * Reads the logs of every block from filter.fromBlock to filter.toBlock, both included.
- * Returns nothing when fromBlock is past toBlock. A refused range is halved, and the smaller
- * size is kept for the rest of the read. It throws rather than return a partial list.
+ * Reads the logs from filter.fromBlock to filter.toBlock, both included, one request at a time,
+ * so a long range can be handled as it arrives. Yields nothing when fromBlock is past toBlock.
+ * A refused range is halved, and the smaller size is kept for the rest of the read.
  */
-export async function readLogs(
+export async function* readLogChunks(
 	client: Pick<RpcClient, 'getLogs'>,
 	filter: LogFilter,
 	{ sleep, chunkSize = DEFAULT_CHUNK_SIZE, pauseMs = DEFAULT_PAUSE_MS }: RangeReadOptions,
-): Promise<RawLog[]> {
+): AsyncGenerator<LogChunk, void, void> {
 	if (!Number.isInteger(chunkSize) || chunkSize < 1) {
 		throw new RangeError(`The chunk size must be a whole number of at least 1, not ${chunkSize}.`);
 	}
 	if (filter.fromBlock < BigInt(0)) throw new RangeError('fromBlock cannot be negative.');
 
-	const logs: RawLog[] = [];
 	let size = BigInt(chunkSize);
 	let from = filter.fromBlock;
 	let isFirstRequest = true;
@@ -301,7 +307,7 @@ export async function readLogs(
 
 		const read = await attempt(() => client.getLogs({ ...filter, fromBlock: from, toBlock: to }));
 		if (read.ok) {
-			logs.push(...read.value);
+			yield { toBlock: to, logs: read.value.sort(compareLogPosition) };
 			from = to + BigInt(1);
 			continue;
 		}
@@ -309,6 +315,15 @@ export async function readLogs(
 		if (!(read.error instanceof RpcRangeTooLargeError) || blocks === BigInt(1)) throw read.error;
 		size = blocks / BigInt(2);
 	}
+}
 
+/** Reads a whole range with readLogChunks. It throws rather than return a partial list. */
+export async function readLogs(
+	client: Pick<RpcClient, 'getLogs'>,
+	filter: LogFilter,
+	options: RangeReadOptions,
+): Promise<RawLog[]> {
+	const logs: RawLog[] = [];
+	for await (const chunk of readLogChunks(client, filter, options)) logs.push(...chunk.logs);
 	return logs.sort(compareLogPosition);
 }

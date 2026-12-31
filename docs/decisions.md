@@ -184,3 +184,11 @@ No code or design change has been made for this.
 **Reason:** Gateway locks the payer’s funds when it accepts an authorization, and a `failed` transfer is never charged. Circle advises waiting for `confirmed` before accounting credit; the node runs on acceptance, as it already does when settle returns success.
 
 **Source:** The status list in the [Gateway Nanopayments API spec](https://developers.circle.com/openapi/gateway-nanopayments.yaml), [How batched settlement works](https://developers.circle.com/gateway-nanopayments/concepts/batched-settlement) and [Reconcile nanopayments as a seller](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation). Read on 2026-12-31.
+
+## 2026-12-31: The credential has an optional WebSocket URL
+
+**Decision:** Empty means the public Arc endpoint, or the custom RPC URL over `ws`/`wss` when one is set.
+
+**Reason:** The trigger needs a WebSocket address, and a custom RPC URL should not be paired with another provider’s socket.
+
+**Source:** Phase 2 build.
