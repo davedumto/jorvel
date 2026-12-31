@@ -33,11 +33,13 @@ for (const field of ['dependencies', 'optionalDependencies', 'bundleDependencies
 	if (manifest[field] !== undefined) fail(`package.json has "${field}"`);
 }
 
-// Every module the built code asks for is its own file or n8n-workflow.
+// Every module the built code asks for is its own file, n8n-workflow, or Node's crypto, which is
+// part of Node and on the list of modules that n8n's scanner allows.
+const PROVIDED = ['n8n-workflow', 'node:crypto'];
 for (const file of files.filter((name) => name.startsWith('dist/') && name.endsWith('.js'))) {
 	const code = readFileSync(join(installed, file), 'utf8');
 	for (const [, wanted] of code.matchAll(/\brequire\(["']([^"']+)["']\)/g)) {
-		if (!wanted.startsWith('.') && wanted !== 'n8n-workflow') fail(`${file} requires ${wanted}`);
+		if (!wanted.startsWith('.') && !PROVIDED.includes(wanted)) fail(`${file} requires ${wanted}`);
 	}
 }
 

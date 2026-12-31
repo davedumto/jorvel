@@ -2,13 +2,13 @@
 
 n8n community nodes for USDC and EURC payments on [Arc](https://docs.arc.io).
 
-**Status: in development, not published.** Only the Arc Payment Trigger and the credential work. Do not rely on any of it for mainnet payments yet.
+**Status: in development, not published.** The Arc Payment Trigger, Arc Send and the credential work on testnet. Do not rely on any of it for mainnet payments yet.
 
 | Part | What it does or will do | Today |
 | --- | --- | --- |
 | Arc Payment Trigger | Starts a workflow when USDC or EURC arrives on Arc | Works |
 | Arc Pay-to-Run | Charges USDC before a workflow runs | Refuses every request with HTTP 501 |
-| Arc Send | Sends USDC or EURC on Arc | Fails with "not built yet" |
+| Arc Send | Sends USDC or EURC on Arc, and reads and withdraws the Gateway balance | Works |
 | Arc Account API (credential) | Holds the network, endpoints, receiving address and private key | Works. Its connection test checks that the RPC URL answers; activating a workflow checks that it is on the chosen network |
 
 ## Arc Payment Trigger
@@ -20,6 +20,17 @@ Each payment to the watched address starts one run, with the transaction hash, b
 - **A payment is missed only if n8n crashes, or fails to create the run, after the payment was recorded.** Replay from block recovers it.
 - Renaming the node, or changing the network or watched address, starts again from the latest block.
 - **Publishing or activating fails if the WebSocket URL cannot open.** Check the URL, or turn on Compatibility Mode to check once a minute over HTTP. The WebSocket connection does not use a proxy set for n8n, so behind a required proxy you need that mode. After a restart an unreachable socket does not stop the workflow: the trigger warns in n8n's log and checks once a minute until you activate it again.
+
+## Arc Send
+
+It sends USDC or EURC, gets a wallet's balances or one transaction, and gets or withdraws the Gateway balance. Sending and withdrawing need the private key in the credential; use a wallet that holds only what you are willing to pay out.
+
+- **Set a Payment Reference on every payment that must not happen twice**, such as an order ID or the `paymentKey` of the payment being refunded. A hash of it goes on-chain, and a later run within the search window (24 hours unless you change it) returns the earlier payment with status `already sent` and signs nothing. Without a reference, running a workflow again, or n8n's Retry On Fail, pays again.
+- **Check `status`.** `sent` and `already sent` mean the money moved. `unknown` means no receipt came in time: look the hash up with Get Transaction before doing anything else. A run stops paying after an unknown payment, so later items fail with "Not sent".
+- The fee is paid in USDC, including for EURC payments.
+- A recipient on the token's blocklist is refused before anything is signed.
+- Use one workflow at a time per sending wallet where you can. Two that send at once still never pay a reference twice, but one may report that it could not send.
+- **Withdraw From Gateway** needs the key of the receiving address, and takes its fee from the Gateway balance on top of the amount. Circle submits the transaction, so no gas is needed. A withdrawal has no payment reference: running it again withdraws again.
 
 ## Example workflows
 
@@ -47,7 +58,7 @@ CI runs these five steps on Node 20, 22, 24 and 26 for every push and pull reque
 
 `scripts/testnet/send.mjs` sends testnet payments for live runs. It keeps throwaway keys in `~/.jorvel-testnet/`, outside the repo.
 
-`src/core/` and `src/gateway/gateway-client.ts` must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
+`src/core/`, and in `src/gateway/` the client, the signing and the withdrawal, must not import anything from n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
 
 ## License
 
