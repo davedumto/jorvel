@@ -136,3 +136,19 @@ No code or design change has been made for this.
 **Reason:** Everything that talks to Gateway can then move to a second package.
 
 **Source:** The “Code layout” section of the design.
+
+## 2026-12-31: Record the payment, then emit
+
+**Decision:** The trigger records a payment’s position and `paymentKey` in static data, then starts its run. A payment is missed only if n8n crashes between that save and the run being created. A new setting, “Replay from block” (empty by default), makes the next scan start from a given block. This replaces “start a run first, advance the position after” and its claim that no payment is ever missed.
+
+**Reason:** n8n saves static data at emit time, so this is the only order that survives restarts. Replays are safe because every run carries `paymentKey` and the example workflows skip keys already in the Data Table.
+
+**Source:** The static-data entry above.
+
+## 2026-12-31: Look the nonce up at Circle before the first settle
+
+**Decision:** The node saves no nonces. Before the first settle it looks the nonce up at Circle; a known nonce does not run the workflow, and the reply says the signature was already used. If settle times out or errors, the node resends the same signature in the same request; if Circle then reports it used, it runs only when payer, recipient and amount match. The webhook URL stays the x402 `resource`. This replaces saving the nonce in static data before settle.
+
+**Reason:** A saved nonce can be lost or overwritten, and does not show whether a run already started. Known limit: a payer who sends one signature to two workflows at the same instant, with a timeout at the same moment, can get one extra run at the same price.
+
+**Source:** `GET /v1/x402/transfers?nonce=…` (`SearchX402Transfers`) in Circle’s [Gateway Nanopayments API reference](https://developers.circle.com/openapi/gateway-nanopayments.yaml), and [Reconcile nanopayments as a seller](https://developers.circle.com/gateway-nanopayments/howtos/x402-seller-reconciliation), which looks a payment up by nonce. Read on 2026-12-31.
