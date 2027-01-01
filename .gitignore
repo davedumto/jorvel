@@ -24,3 +24,8 @@ UTC--*
 
 # Operating system files
 .DS_Store
+
+# Working notes, kept on this machine only
+idea.md
+docs/*
+!docs/architecture/
