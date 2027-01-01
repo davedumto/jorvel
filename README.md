@@ -114,6 +114,10 @@ node scripts/mainnet/demo.mjs run --sweep-to <address> --confirm-mainnet
 
 `src/core/` must not import anything from n8n, and `src/gateway/` must not import anything from `nodes/`; lint checks both. In `src/gateway/`, only the Pay-to-Run node, Arc Send's two operations and the per-item helper use n8n. Everything that talks to Circle Gateway lives in `src/gateway/`, so it can move to a second package if n8n's review asks for that.
 
+## Website
+
+The landing page is in [`web/`](web/README.md), a separate Next.js app with its own dependencies. It is not part of the npm package.
+
 ## License
 
 [MIT](https://spdx.org/licenses/MIT.html)

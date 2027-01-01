@@ -1,0 +1,5 @@
+/* Until the page is wired up, a jump to a #section is instant, so that keepAnchor
+   can tell it has happened. jorvel.css makes later jumps smooth. */
+html:not([data-wired]) {
+  scroll-behavior: auto;
+}
