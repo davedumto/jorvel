@@ -15,7 +15,7 @@ export const PARALLEL_MEMO_BLOCKS = 200;
 /**
  * A scan stops this far behind the head it read, and never reads past it. A provider answers from
  * several nodes, and the one that is asked for the logs may be a little behind the one that named
- * the head. See docs/decisions.md for what Arc does then.
+ * the head.
  */
 export const HEAD_MARGIN = BigInt(1);
 

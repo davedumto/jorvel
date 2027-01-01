@@ -314,7 +314,6 @@ recipients, and recipients on the token's blocklist.
   [viem](https://viem.sh), so the code is not checked against itself.
 - A test signs a payment with Circle's own buyer library and the node must accept it.
 - CI runs lint, build, tests and an audit on Node 20, 22, 24 and 26.
-- Security review notes: [docs/security-review/findings.md](docs/security-review/findings.md).
 
 ## Known limits
 
