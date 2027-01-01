@@ -25,6 +25,9 @@ const [packed] = JSON.parse(
 const files = packed.files.map((file) => file.path);
 const stray = files.filter((file) => file.split('/').includes('node_modules'));
 if (stray.length > 0) fail(`the tarball holds node_modules: ${stray.slice(0, 3).join(', ')}`);
+// The build copies every picture in the repository into dist/, the website's too.
+const website = files.filter((file) => file.startsWith('dist/web/'));
+if (website.length > 0) fail(`the tarball holds the website: ${website.slice(0, 3).join(', ')}`);
 
 execFileSync('tar', ['-xzf', join(scratch, packed.filename), '-C', scratch]);
 const installed = join(scratch, 'package');

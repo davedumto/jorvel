@@ -38,6 +38,7 @@
 		"examples",
 		"!dist/*.png",
 		"!dist/docs",
+		"!dist/web",
 		"!dist/tsconfig.tsbuildinfo"
 	],
 	"n8n": {
