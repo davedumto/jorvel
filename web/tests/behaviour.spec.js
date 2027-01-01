@@ -215,17 +215,27 @@ test('underlines the menu link of the section in view', async ({ page }) => {
   await page.goto('/');
   const current = page.locator('.nav-link[aria-current]');
   await expect(current).toHaveCount(0);
-  for (const [id, label] of [
-    ['does', 'What it does'],
-    ['journey', 'Journey'],
-    ['demo', 'Demo'],
-    ['cases', 'Use cases'],
+  for (const [id, labels] of [
+    ['does', ['What it does']],
+    ['journey', []], // sections with no link underline nothing
+    ['demo', ['Demo']],
+    ['cases', []],
+    ['pilot', []],
   ]) {
     await scrollToSection(page, id);
-    await expect(current).toHaveText([label]);
+    await expect(current, id).toHaveText(labels);
   }
-  await scrollToSection(page, 'pilot');
-  await expect(current).toHaveCount(0);
+});
+
+test('links only away from the page in its footer, not to sections above it', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.footer-link')).toHaveText(['Docs', 'GitHub']);
+  await expect(page.locator('.footer a[href^="#"]')).toHaveCount(0);
+});
+
+test('keeps the menu to three links and the button', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.nav nav a')).toHaveText(['What it does', 'Demo', 'Docs', 'Join the pilot']);
 });
 
 test('opens the journey panel that is clicked, hovered or tabbed to', async ({ page }) => {

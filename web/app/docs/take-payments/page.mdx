@@ -1,0 +1,73 @@
+export const metadata = { title: 'Take your first payment' };
+
+# 3. Take your first payment
+
+You'll build a small shop: a customer fills a form, pays, and your workflow delivers. You import it ready made.
+
+Each order gets its own amount, such as 0.106535 USDC instead of 0.10. That is how the payment is matched to the order.
+
+## Step 1: Download three files
+
+- <a href="/docs/examples/order.json" download>order.json</a>: takes the order
+- <a href="/docs/examples/payment.json" download>payment.json</a>: handles the payment
+- <a href="/docs/examples/jorvel_orders.csv" download>jorvel_orders.csv</a>: the columns of the orders table
+
+## Step 2: Make the orders table
+
+1. Open **Data tables** and choose **Create data table**.
+2. Name it `jorvel_orders`.
+3. Choose **Import CSV**, pick `jorvel_orders.csv` and choose **Create**.
+4. On the columns screen, choose **Create** again.
+
+<Shot name="07-csv-columns" width={700} height={698} alt="n8n's Set data table columns window listing orderId, email, product, amount, token and status" caption="Keep every column as String." />
+
+## Step 3: Set up "take an order"
+
+1. Create a new workflow. Open the **⋯** menu next to its name, then **Import**, then **From file**, and pick `order.json`.
+2. If n8n asks **Importing this from an AI tool?**, choose **Skip**.
+3. In the two Data Table nodes, pick `jorvel_orders`.
+4. In **Shop settings**, replace `0xYOUR_ARC_ADDRESS` with your receiving address.
+5. To change the products or prices, edit **Order form** and **New order**.
+6. Choose **Publish**.
+
+<Shot name="08-workflow-menu" width={570} height={455} alt="The workflow menu open on Import, with From file" caption="Where Import is." />
+
+## Step 4: Set up "handle a payment"
+
+1. Create another workflow and import `payment.json` the same way.
+2. In the five Data Table nodes, pick `jorvel_orders`: **Handled payments**, **Open orders**, **Mark paid**, **Refund lookup** and **Record payment**.
+3. In **Arc Payment Trigger**, paste the same address into **Watched Address**.
+4. Check that **Arc Payment Trigger** has your Arc credential. Leave **Minimum Amount** at 0.
+5. No private key in your credential? Turn off **Send refund**. You'll be alerted instead.
+6. Choose **Publish**.
+
+## Step 5: Place an order
+
+1. Open "take an order", double-click **Order form**, open **Form URLs** and choose **Production URL**.
+2. Open that address. Enter an email, pick a product and submit.
+
+<Shot name="12-form" width={480} height={588} alt="The order form, with fields for email, product and an optional refund address" caption="The form your customer sees." />
+
+The next page shows the exact amount to pay.
+
+<Shot name="13-payment-details" width={480} height={220} alt="A page saying: Send exactly 0.106535 USDC, with the address to pay and the order number" caption="Every order gets its own amount." />
+
+## Step 6: Pay
+
+From your second wallet, send **exactly that amount** of USDC on Arc Testnet to the address shown.
+
+## Step 7: See it work
+
+Open "handle a payment" and choose **Executions**. A few seconds after you pay, a run appears and ends at **Deliver product**.
+
+<Shot name="14-payment-run" width={888} height={232} alt="A successful run of the payment workflow, ending at Deliver product" caption="The green path is the paid order." />
+
+The order in `jorvel_orders` now has the status `paid`.
+
+<Shot name="15-orders-table" width={999} height={70} alt="The orders table scrolled to the amount, token, status paid, expiry and payment key of one order" caption="The same order, now paid." />
+
+## Make it yours
+
+- Replace **Deliver product** with your real delivery, such as an email with a download link.
+- Connect the two **Alert** nodes to email or chat. They tell you about short, late or second payments. See [Refunds](/docs/arc-send#refunds).
+- Use an address that takes only order payments: every payment to it is treated as one.

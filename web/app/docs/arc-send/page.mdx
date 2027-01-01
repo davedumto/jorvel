@@ -1,0 +1,65 @@
+export const metadata = { title: 'Arc Send' };
+
+# Arc Send
+
+An action node for moving and reading money. Pick an **Operation**.
+
+| Operation | What it does | Private key |
+| --- | --- | --- |
+| Send | Sends USDC or EURC | Needed |
+| Get Balance | Reads a wallet's USDC and EURC | Not needed |
+| Get Transaction | Looks up one transaction | Not needed |
+| Get Gateway Balance | Reads your Pay-to-Run earnings | Not needed |
+| Withdraw From Gateway | Moves earnings to your wallet | Needed |
+
+## Send
+
+1. Add **Arc Send** and pick your [credential](/docs/connect).
+2. Set **Operation** to **Send**.
+3. Fill in **Recipient**, **Token** and **Amount** (up to 6 decimals).
+4. Under **Additional Fields**, add a **Payment Reference**, such as an order number.
+
+<Shot name="22-send-settings" width={419} height={478} alt="The Arc Send panel set to Send, with recipient, token, amount and a payment reference" caption="A send with a payment reference." />
+
+> **Always set a Payment Reference** on a payment that must not happen twice. Running the workflow again then returns the first payment instead of paying again, for 24 hours (change this with **Search Window**). Without a reference, every run pays.
+
+### Check `status`
+
+| Status | Meaning |
+| --- | --- |
+| `sent` | The money moved. |
+| `already sent` | Your reference was paid before. Nothing new was sent. |
+| `unknown` | No answer in time. **Don't send again by hand.** Look the hash up with **Get Transaction**, or run again with the same reference. |
+
+Other fields: **Maximum Fee Per Gas** caps the network fee (200 Gwei), and **Memo** adds a public note. The fee is paid in USDC, also for EURC payments. With a reference, a send takes about 30 seconds, and about 10 for each further one in the same run.
+
+## Refunds
+
+A refund is a new payment.
+
+1. Use **Send** with the customer's own wallet as **Recipient**.
+2. Use the payment's `token` and `amount6` (not `amount`).
+3. Set **Payment Reference** to its `paymentKey`, so it is refunded only once.
+
+> **An exchange is not your customer's wallet.** Money sent back to it may never reach them. Ask for their own wallet address. A Pay-to-Run `payer` can be refunded directly.
+
+The [example payment workflow](/docs/take-payments) refunds by itself only to a wallet the buyer gave on the order form. Otherwise it alerts you. It sends nothing under 0.01 USDC.
+
+## Balances and transactions
+
+- **Get Balance** gives `usdc` and `eurc`. Leave **Address** empty for your own.
+- **Get Transaction** gives `status` (`success`, `reverted`, `pending` or `not found`), the fee, the transfers and an explorer link.
+
+## Withdraw From Gateway
+
+1. Check the credential's private key belongs to its receiving address.
+2. Set **Operation** to **Withdraw From Gateway** and enter an **Amount**.
+3. Run it. You should see `sent`. If you see `unknown`, look the hash up with **Get Transaction** before running it again.
+
+<Shot name="16-withdraw-canvas" width={965} height={165} alt="A workflow that reads the Gateway balance, withdraws, and reads the balance again, all successful" caption="Read the balance, withdraw, read it again." />
+
+<Shot name="17-withdraw-to-wallet" width={1230} height={455} alt="The Withdraw From Gateway settings with an amount of 0.3 and an output status of sent" caption="The amount, and the result." />
+
+Circle charges a fee from your Gateway balance, **on top of** the amount. On testnet it was about 0.13 USDC, so keep at least amount plus fee there. Nothing is withdrawn if the quote is above **Maximum Fee** (0.15 USDC).
+
+To avoid withdrawing twice, add a **Reference**: the same amount with the same reference returns `already withdrawn`.

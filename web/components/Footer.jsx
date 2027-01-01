@@ -1,15 +1,12 @@
-import { JOBS } from './jobsContent';
 import { CONTACT_EMAIL, GITHUB_URL, X_HANDLE } from './links';
 import Logo from './Logo';
 
 const COLUMNS = [
-  { heading: 'Product', links: JOBS.map(({ name }) => ({ label: name, href: '#does' })) },
   {
     heading: 'Project',
     links: [
+      { label: 'Docs', href: '/docs', newTab: true },
       { label: 'GitHub', href: GITHUB_URL },
-      { label: 'Demo', href: '#demo' },
-      { label: 'Join the pilot', href: '#pilot' },
     ],
   },
   {
@@ -33,8 +30,8 @@ export default function Footer() {
           {COLUMNS.map(({ heading, links }) => (
             <div key={heading}>
               <p className="footer-heading">{heading}</p>
-              {links.map(({ label, href }) => (
-                <a className="footer-link" href={href} key={label}>
+              {links.map(({ label, href, newTab }) => (
+                <a className="footer-link" href={href} target={newTab ? '_blank' : undefined} rel={newTab ? 'noopener' : undefined} key={label}>
                   {label}
                 </a>
               ))}

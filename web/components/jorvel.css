@@ -438,9 +438,10 @@ a.nav-link:hover {
   gap: 18px 56px;
 }
 .footer-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
-  gap: 40px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 40px 96px;
 }
 .line {
   display: block;
@@ -979,8 +980,15 @@ a.nav-link:hover {
   .nav-link {
     display: none !important;
   }
-  .footer-grid {
-    grid-template-columns: 1fr 1fr;
+  /* The docs stay one tap away on a phone. */
+  .nav-link.nav-docs {
+    display: inline-flex !important;
+  }
+}
+/* No room for it beside the logo and the button. The footer has it too. */
+@media (max-width: 359px) {
+  .nav-link.nav-docs {
+    display: none !important;
   }
 }
 @media (max-width: 1180px) {

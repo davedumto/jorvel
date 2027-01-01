@@ -1,0 +1,32 @@
+export const metadata = { title: 'Connect to Arc' };
+
+# 2. Connect to Arc
+
+All three nodes share one credential, **Arc Account API**.
+
+## Create the credential
+
+1. In n8n, open **Credentials** and choose **Create credential**.
+2. Search for **Arc Account API** and choose **Continue**.
+3. Set **Network** to **Testnet**.
+4. Paste your wallet address into **Receiving Address**.
+5. Choose **Save**. You should see **Connection tested successfully**.
+
+<Shot name="05-credential" width={896} height={585} alt="The Arc Account API credential with Network set to Testnet, a receiving address filled in and a green message saying the connection was tested successfully" caption="Leave RPC URL and WebSocket URL empty to use Arc's public endpoints." />
+
+## The fields
+
+| Field | What to enter |
+| --- | --- |
+| Network | **Testnet** to try things out. **Mainnet** is real money. |
+| Receiving Address | Where you get paid. |
+| Private Key | Only to send money or withdraw. Otherwise leave it empty. |
+| RPC URL, WebSocket URL | Leave empty, unless you use your own Arc provider. |
+
+> **Protect your money.** If you add a private key, use a separate wallet that holds only what you're willing to pay out. To withdraw earnings, it must be the key of the receiving address.
+
+## Get testnet USDC
+
+To test payments you need a second wallet that pays. Give it testnet USDC from [Circle's faucet](https://faucet.circle.com): pick **Arc Testnet** and paste the paying wallet's address.
+
+USDC also pays the network fee on Arc, so no other coin is needed.

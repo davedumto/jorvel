@@ -1,0 +1,28 @@
+export const metadata = { title: 'Jorvel docs' };
+
+# Jorvel docs
+
+Jorvel adds USDC and EURC payments on [Arc](https://docs.arc.io) to n8n. A payment can start a workflow, pay for a run, or be sent by one.
+
+> **Early version.** Jorvel isn't on npm yet and has been run on Arc **testnet** only. Don't rely on it for real money.
+
+## What do you want to do?
+
+| I want to | Use this node |
+| --- | --- |
+| Run a workflow when someone pays me | [Arc Payment Trigger](/docs/payment-trigger) |
+| Charge for each run, such as a paid API | [Arc Pay-to-Run](/docs/pay-to-run) |
+| Send or refund money, read balances, withdraw earnings | [Arc Send](/docs/arc-send) |
+
+## Get going
+
+1. [Install Jorvel](/docs/install) in your n8n.
+2. [Connect it to Arc](/docs/connect) with your wallet address.
+3. [Take your first payment](/docs/take-payments): a form, a payment, a delivery.
+
+## What you need
+
+- n8n that you host yourself. The example workflows need version 1.113.0 or later.
+- A wallet address on Arc, to be paid.
+- That wallet's private key, **only** if n8n should send money or withdraw.
+- For testing, free testnet USDC from [Circle's faucet](https://faucet.circle.com).

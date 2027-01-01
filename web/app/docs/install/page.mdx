@@ -1,0 +1,51 @@
+export const metadata = { title: 'Install' };
+
+# 1. Install
+
+Jorvel isn't on npm yet, so you build it from its [source code](https://github.com/davedumto/jorvel). You need [git](https://git-scm.com) and [Node.js](https://nodejs.org).
+
+> **n8n Cloud** can't run Jorvel yet. Use an n8n you host yourself.
+
+## Build it
+
+```shell
+git clone https://github.com/davedumto/jorvel
+cd jorvel
+npm ci --ignore-scripts
+npm run build
+npm pack
+```
+
+The last command makes a file such as `n8n-nodes-jorvel-0.1.0.tgz` in the `jorvel` folder.
+
+## Add it to n8n
+
+Replace `/path/to/jorvel` with the folder you built in.
+
+```shell
+mkdir -p ~/.n8n/nodes
+cd ~/.n8n/nodes
+npm install --ignore-scripts --omit=peer /path/to/jorvel/n8n-nodes-jorvel-0.1.0.tgz
+```
+
+`~/.n8n` is n8n's own folder. With Docker it is inside the container, at `/home/node/.n8n`.
+
+## Restart n8n
+
+Stop n8n and start it again. Then open a workflow, add a node and search for **Arc**. You should see:
+
+- Arc Payment Trigger
+- Arc Pay-to-Run
+- Arc Send
+
+## If you run n8n 1.x with SQLite
+
+Start n8n with `DB_SQLITE_POOL_SIZE=4`. Without it, two payments arriving at the same moment can deliver one order twice.
+
+```shell
+DB_SQLITE_POOL_SIZE=4 n8n start
+```
+
+## Tested with
+
+n8n 3.8.4, 2.49.9 and 1.123.113. On Node.js 20 the payment trigger checks once a minute instead of at once.

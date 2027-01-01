@@ -1,0 +1,87 @@
+export const metadata = { title: 'Arc Pay-to-Run' };
+
+# Arc Pay-to-Run
+
+A webhook that charges USDC before your workflow runs. Use it to sell an API call, a report or an AI task.
+
+It uses [Circle Gateway Nanopayments](https://developers.circle.com/gateway/nanopayments) (x402). The buyer signs a payment and pays no fee per call. You need no private key to charge.
+
+## Sell something
+
+1. Add **Arc Pay-to-Run** as the first node and pick your [credential](/docs/connect).
+2. Set a **Price (USDC)**, such as `0.01`, and a **Description**.
+3. Pick a **Reply Mode**:
+   - **Wait**: the buyer gets your workflow's result. For work that takes seconds.
+   - **Receipt**: the buyer gets a transfer ID at once. Deliver the result another way.
+4. Add your nodes after it.
+5. Choose **Publish**.
+6. Open **Webhook URLs**, choose **Production URL** and give that address to your buyers.
+
+<Shot name="19-webhook-url" width={419} height={378} alt="The Arc Pay-to-Run panel with a price of 0.01 USDC, a description and Reply Mode set to Wait" caption="The price, what it buys, and how to reply." />
+
+Your workflow receives `payer`, `amount`, `network`, `transferId` and the request `body`.
+
+## Pay for it (for buyers)
+
+The buyer needs a wallet with USDC on Arc Testnet.
+
+```shell
+npm install @circle-fin/x402-batching@4.0.1 @x402/core @x402/evm viem
+```
+
+Save this as `pay.mjs` and put your webhook address in it:
+
+```js
+import { GatewayClient } from '@circle-fin/x402-batching/client';
+
+const client = new GatewayClient({
+  chain: 'arcTestnet',
+  rpcUrl: 'https://rpc.testnet.arc.io',
+  privateKey: process.env.PRIVATE_KEY,
+});
+
+// Once: move USDC into Circle Gateway. Later calls spend from there.
+if (process.argv[2] === 'deposit') {
+  await client.deposit('1');
+} else {
+  const { data } = await client.pay('PASTE_THE_WEBHOOK_URL', {
+    method: 'POST',
+    body: { question: 'hello' },
+  });
+  console.log(data);
+}
+```
+
+1. Set `PRIVATE_KEY` to the buyer's key, which starts with `0x`. Don't write it into the file.
+2. Deposit once: `node pay.mjs deposit`
+3. Pay as often as you like: `node pay.mjs`
+
+> **The deposit is needed once**, not for each call. Jorvel has no deposit step; it is done with Circle's tools, as above.
+
+A successful run looks like this:
+
+<Shot name="20-paid-run" width={440} height={155} alt="A successful run: Arc Pay-to-Run followed by the node doing the paid work" caption="One payment, one run." />
+
+## Withdraw your earnings
+
+Earnings collect in the Gateway balance of your receiving address, not in the wallet. They can take 10 to 20 minutes to show. Then [withdraw them with Arc Send](/docs/arc-send#withdraw-from-gateway).
+
+## What the buyer can get back
+
+| Code | Meaning | What the buyer does |
+| --- | --- | --- |
+| `200` | Paid, and the workflow ran or started. | Nothing. |
+| `402` | Payment needed, or this one isn't right. The reply says why. | Pay. An x402 client does this by itself. |
+| `409` | This payment signature was already used. | Make a new payment. While the first request is still running, wait. |
+| `503` | The payment couldn't be checked just now. | Retry with the **same** signature. |
+| `502`, `500` | Something went wrong and the buyer may have been charged. | **Don't pay again.** Contact the seller. |
+
+## Good to know
+
+- **Serve it over HTTPS.** Behind a proxy, set n8n's `WEBHOOK_URL` to the public address.
+- **If your workflow fails, the money stays paid.** Add an error branch that refunds `payer` with [Arc Send](/docs/arc-send#refunds).
+- **Change a price only when nobody is buying**, or make a new workflow for the new price.
+- **Use different prices or addresses** for workflows that must stay apart: an unused signature works on any workflow with the same price and address.
+- Only ordinary wallets can pay, not smart-contract wallets.
+- Run it on one main n8n process, without separate webhook processors.
+- Webhook answers `404` after publishing? Check n8n's log: a setting such as a price of 0 was refused.

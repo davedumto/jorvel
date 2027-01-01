@@ -57,14 +57,13 @@ export function initJorvel(root) {
   // The menu underlines the section you are in.
   function menu() {
     const links = [...root.querySelectorAll('.nav-link[data-to]')];
-    const pilot = root.querySelector('#pilot');
     const update = () => {
       const middle = window.innerHeight * 0.45;
       let current = null;
       links.forEach((link) => {
-        if (root.querySelector('#' + link.dataset.to).getBoundingClientRect().top <= middle) current = link;
+        const { top, bottom } = root.querySelector('#' + link.dataset.to).getBoundingClientRect();
+        if (top <= middle && bottom > middle) current = link;
       });
-      if (pilot.getBoundingClientRect().top <= middle) current = null;
       links.forEach((link) => (link === current ? link.setAttribute('aria-current', 'true') : link.removeAttribute('aria-current')));
     };
     on(document, 'scroll', update, { capture: true, passive: true });

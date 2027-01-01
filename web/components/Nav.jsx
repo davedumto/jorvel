@@ -1,11 +1,8 @@
-import { GITHUB_URL } from './links';
 import Logo from './Logo';
 
 const SECTIONS = [
   { id: 'does', label: 'What it does' },
-  { id: 'journey', label: 'Journey' },
   { id: 'demo', label: 'Demo' },
-  { id: 'cases', label: 'Use cases' },
 ];
 
 export default function Nav() {
@@ -22,8 +19,8 @@ export default function Nav() {
                 {label}
               </a>
             ))}
-            <a className="nav-link" href={GITHUB_URL}>
-              GitHub
+            <a className="nav-link nav-docs" href="/docs" target="_blank" rel="noopener">
+              Docs
             </a>
             <a className="nav-cta" href="#pilot">
               Join the pilot

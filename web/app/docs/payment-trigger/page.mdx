@@ -1,0 +1,54 @@
+export const metadata = { title: 'Arc Payment Trigger' };
+
+# Arc Payment Trigger
+
+Starts your workflow each time USDC or EURC arrives at an address. No private key needed.
+
+## Set it up
+
+1. Add **Arc Payment Trigger** as the first node and pick your [credential](/docs/connect).
+2. Paste the address to watch into **Watched Address**.
+3. Pick the **Token**.
+4. To try it, choose **Execute step**. It shows the newest payment from recent blocks, or waits for one.
+5. Choose **Publish**.
+
+<Shot name="21-trigger-settings" width={480} height={498} alt="The Arc Payment Trigger panel with Watched Address, Token and Minimum Amount" caption="The trigger's settings." />
+
+## Settings
+
+| Setting | What it does |
+| --- | --- |
+| Watched Address | Payments to this address start the workflow. |
+| Token | USDC, EURC or both. |
+| Minimum Amount | Smaller payments start nothing. |
+| Ignore Minted USDC | On: skips new USDC arriving at the address, such as your own Gateway withdrawal. |
+
+Under **Options**:
+
+| Option | What it does |
+| --- | --- |
+| Memo Filter | Only start for payments with this memo. |
+| Replay From Block | Read again from this block when you publish. Clear it afterwards. |
+| Compatibility Mode | Check once a minute instead of keeping a connection open. Use it behind a proxy. |
+| Chunk Size | Blocks read per request. Lower it only if your provider asks. |
+
+## What you get
+
+| Field | What it is |
+| --- | --- |
+| `amount`, `token` | How much arrived, such as `0.106535` and `USDC`. |
+| `sender`, `recipient` | The two addresses. |
+| `paymentKey` | Unique for each payment. |
+| `transactionHash`, `explorerLink` | The transaction, and a link to view it. |
+| `memoText` | The memo, if the payer added a readable one. |
+| `kind` | `transfer` for a payment, `mint` for new USDC. |
+
+Also: `amount6`, `rawAmount`, `decimals`, `blockNumber`, `logIndex`, and `memoId` and `memo` when there is a memo.
+
+## Good to know
+
+- **Use one Arc Payment Trigger per workflow.** Two can lose each other's place.
+- **Save `paymentKey`** if your workflow must act only once. A replay delivers the same payment with the same key.
+- **Missed a payment?** That can happen if n8n crashes at the wrong moment. Use **Replay From Block**.
+- Renaming the node, or changing its network or address, starts again from the latest block.
+- **`sender` may not be your customer's wallet.** Exchanges pay from shared wallets. Ask for a refund address.

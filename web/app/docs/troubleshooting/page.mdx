@@ -1,0 +1,62 @@
+export const metadata = { title: 'Troubleshooting' };
+
+# Troubleshooting
+
+Find what you see, then do what it says.
+
+## The Arc nodes don't show up
+
+Restart n8n after [installing](/docs/install). Check the package is in `~/.n8n/nodes/node_modules`.
+
+## I paid, but nothing ran
+
+- Is the workflow **Published**?
+- Is n8n still running?
+- Is **Watched Address** the address you paid?
+- Is the credential on the same **Network** as your payment?
+- Is **Token** the token you sent, and is the amount at least **Minimum Amount**?
+- Already past? Set **Replay From Block** to a block before the payment and publish again.
+
+## The payment arrived, but the order isn't paid
+
+The amount must match to the last digit, and the order must not have expired (60 minutes). Send exactly the amount on the newest order.
+
+## "Could not open the WebSocket URL"
+
+Check the URL in the credential, or turn on **Compatibility Mode** in the trigger's options.
+
+## The webhook answers 404
+
+Publish the workflow and use the **Production URL**, not the test one. If it still fails, n8n's log says which setting was refused.
+
+## The webhook answers 402 after paying
+
+The reply names the reason. Check that the buyer has a Gateway balance on Arc Testnet: [deposit once](/docs/pay-to-run#pay-for-it-for-buyers).
+
+## "The credential has no private key."
+
+Sending and withdrawing need **Private Key** in the [credential](/docs/connect).
+
+## "Not enough USDC"
+
+The sending wallet needs the amount plus the network fee. Top it up from [Circle's faucet](https://faucet.circle.com) on testnet.
+
+## "Circle quotes a fee of … above the maximum fee"
+
+Nothing was withdrawn. Run it again later, or raise **Maximum Fee**.
+
+## "The Gateway balance is … Withdrawing … needs that plus the fee"
+
+Withdraw less, or wait for more earnings. New payments take 10 to 20 minutes to show.
+
+## "Only the receiving address's key can withdraw"
+
+The private key in the credential belongs to another wallet. Use the receiving address's key.
+
+## An order was delivered twice
+
+On n8n 1.x with SQLite, start n8n with `DB_SQLITE_POOL_SIZE=4`.
+
+## Still stuck?
+
+Open an issue on [GitHub](https://github.com/davedumto/jorvel/issues). **Never paste a private key.**

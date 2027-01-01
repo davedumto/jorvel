@@ -1,0 +1,692 @@
+{
+	"name": "Jorvel example: handle a payment",
+	"nodes": [
+		{
+			"parameters": {
+				"content": "## Handle a payment\nUses the **jorvel_orders** table from the order example. Pick it in the five Data Table nodes.\n\nIn **Arc Payment Trigger**, set the watched address to the one in the order example and keep Minimum Amount at 0, so short payments reach an alert.\n\n**Mark paid** changes an order only while it is open, so two payments cannot both deliver it. Replace **Deliver product** with your delivery (it receives the order; the payment is in **Match order**), and connect both **Alert** nodes to email or chat. If a delivery fails, retry that run from the failed step.\n\n## Refunds\nA payment that buys nothing is refunded by **Send refund**, but only to a wallet the buyer gave on the order form. It needs the private key in the credential. To refund by hand instead, disable it: its alert then says where to send.",
+				"width": 460,
+				"height": 520
+			},
+			"id": "876faa68-604f-5307-9180-acb6b11b8aaf",
+			"name": "Setup",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-520, -260]
+		},
+		{
+			"parameters": {
+				"watchedAddress": "",
+				"token": "USDC",
+				"minimumAmount": "0",
+				"ignoreMintedUsdc": true,
+				"options": {}
+			},
+			"id": "9f867f45-6dab-53de-b13a-3d5d7920e38f",
+			"name": "Arc Payment Trigger",
+			"type": "n8n-nodes-jorvel.arcPaymentTrigger",
+			"typeVersion": 1,
+			"position": [0, 0]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "paymentKey",
+							"condition": "eq",
+							"keyValue": "={{ $json.paymentKey }}"
+						}
+					]
+				},
+				"returnAll": false,
+				"limit": 1
+			},
+			"id": "623ddc61-a6da-589c-9d20-3cf6bcdac630",
+			"name": "Handled payments",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [220, 0],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "034e4429-bac7-5017-a3b5-8ae6f8bffe4b",
+							"leftValue": "={{ $json.id }}",
+							"rightValue": "",
+							"operator": {
+								"type": "number",
+								"operation": "exists",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "9b4bfc3a-d743-5380-9f21-f4e095d79044",
+			"name": "Already handled?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [440, 0]
+		},
+		{
+			"parameters": {},
+			"id": "05639316-8262-57ef-b281-7681b621e60e",
+			"name": "Skip",
+			"type": "n8n-nodes-base.noOp",
+			"typeVersion": 1,
+			"position": [660, -140]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "status",
+							"condition": "eq",
+							"keyValue": "open"
+						}
+					]
+				},
+				"returnAll": true
+			},
+			"id": "8d9a70f4-83f5-54e8-b788-25404540587c",
+			"name": "Open orders",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [660, 80],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"jsCode": "// Finds the order a payment pays for. The memo is tried first, then the exact amount.\nconst payment = $('Arc Payment Trigger').first().json;\nconst units = (text) => {\n  const [whole, fraction = ''] = String(text).split('.');\n  return BigInt(whole + fraction.padEnd(18, '0'));\n};\nconst now = Date.now();\nconst open = $input.all().map((item) => item.json).filter((order) =>\n  order.orderId && order.status === 'open' && order.token === payment.token &&\n  Date.parse(order.expiresAt) > now);\nconst paid = units(payment.amount);\n// A memo only names the order. The payment must still cover its price.\nconst order =\n  open.find((o) => o.orderId === payment.memoText && paid >= units(o.amount)) ??\n  open.find((o) => paid === units(o.amount));\n\nreturn [{ json: {\n  matched: Boolean(order),\n  orderId: order?.orderId ?? '',\n  email: order?.email ?? '',\n  product: order?.product ?? '',\n  paymentKey: payment.paymentKey,\n  amount: payment.amount,\n  token: payment.token,\n  explorerLink: payment.explorerLink,\n} }];"
+			},
+			"id": "e2558e26-5257-59b2-974c-eb44f0fdf760",
+			"name": "Match order",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [880, 80]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "0f24262f-07a3-50bf-bdf6-53d1b123c9fe",
+							"leftValue": "={{ $json.matched }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "f54f3d6c-64d4-50cd-80fb-1dcfee1945cc",
+			"name": "Order found?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1100, 80]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "c71415db-6d6b-5e89-9a25-e738838349fb",
+							"leftValue": "={{ $json.id }}",
+							"rightValue": "",
+							"operator": {
+								"type": "number",
+								"operation": "exists",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "24f5a08a-850a-597e-9284-9dc7ea036928",
+			"name": "Claimed?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1540, 0]
+		},
+		{
+			"parameters": {},
+			"id": "664c853c-8101-529f-b02c-4ed82c686ea6",
+			"name": "Deliver product",
+			"type": "n8n-nodes-base.noOp",
+			"typeVersion": 1,
+			"position": [1760, -80]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "update",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "allConditions",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "orderId",
+							"condition": "eq",
+							"keyValue": "={{ $json.orderId }}"
+						},
+						{
+							"keyName": "status",
+							"condition": "eq",
+							"keyValue": "open"
+						}
+					]
+				},
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"status": "paid",
+						"paymentKey": "={{ $json.paymentKey }}",
+						"paidAt": "={{ $now.toISO() }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "status",
+							"displayName": "status",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paymentKey",
+							"displayName": "paymentKey",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paidAt",
+							"displayName": "paidAt",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "a5475d08-23ff-51fd-9e4f-eda4be8c8cc8",
+			"name": "Mark paid",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [1320, 0],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "get",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"matchType": "anyCondition",
+				"filters": {
+					"conditions": [
+						{
+							"keyName": "orderId",
+							"condition": "eq",
+							"keyValue": "={{ $('Arc Payment Trigger').first().json.memoText || '-' }}"
+						},
+						{
+							"keyName": "orderId",
+							"condition": "eq",
+							"keyValue": "={{ $('Match order').first().json.orderId || '-' }}"
+						},
+						{
+							"keyName": "refundWallet",
+							"condition": "eq",
+							"keyValue": "={{ $('Arc Payment Trigger').first().json.sender }}"
+						},
+						{
+							"keyName": "paymentKey",
+							"condition": "eq",
+							"keyValue": "={{ $('Arc Payment Trigger').first().json.paymentKey }}"
+						}
+					]
+				},
+				"returnAll": true
+			},
+			"id": "3dedea16-8c89-5493-9c59-578a3a262514",
+			"name": "Refund lookup",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [1320, 260],
+			"alwaysOutputData": true
+		},
+		{
+			"parameters": {
+				"jsCode": "// A payment that bought nothing. It is refunded by itself only to a wallet the buyer gave on the\n// order form. The sender alone will not do: an exchange pays from a wallet its customers share,\n// and what is sent back there may never reach the buyer.\nconst MINIMUM = '0.01'; // Under this a refund is not worth its fee.\nconst payment = $('Arc Payment Trigger').first().json;\nconst paidFor = $('Match order').first().json.orderId;\nconst rows = $input.all().map((item) => item.json);\n// Another run of this payment got here first: it bought an order, or it was dealt with.\nif (rows.some((row) => row.paymentKey === payment.paymentKey)) return [];\n\nconst orders = rows.filter((row) => row.orderId);\nconst named = orders.find((order) => order.orderId === payment.memoText);\n// The sender is a wallet its owner gave as their own.\nconst own = orders.find((order) => order.refundWallet === payment.sender);\nlet refundTo = named?.refundAddress || (own ? payment.sender : '');\n// Money sent to the watched address would come back as a new payment.\nif ([refundTo.toLowerCase(), payment.sender].includes(payment.recipient)) refundTo = '';\n\nconst order = named ?? orders.find((o) => o.orderId === paidFor) ?? own;\nconst units = (text) => {\n  const [whole, fraction = ''] = String(text).split('.');\n  return BigInt(whole + fraction.padEnd(6, '0'));\n};\nlet todo = `Refund it to ${refundTo}.`;\nif (!refundTo) {\n  todo = `Not refunded: ask ${order?.email || 'the buyer'} for a refund address. Do not send it back to the sender, which may be an exchange.`;\n} else if (units(payment.amount6) < units(MINIMUM)) {\n  todo = `Not refunded: ${payment.amount6} ${payment.token} is too small to refund by itself.`;\n  refundTo = '';\n}\nconst why = paidFor ? `is for order ${paidFor}, which is already paid` : 'matches no open order';\n\nreturn [{ json: {\n  refund: Boolean(refundTo),\n  refundTo,\n  amount: payment.amount6,\n  token: payment.token,\n  paymentKey: payment.paymentKey,\n  orderId: order?.orderId ?? '',\n  email: order?.email ?? '',\n  what: `Payment of ${payment.amount} ${payment.token} ${why} (${payment.explorerLink})`,\n  todo,\n} }];"
+			},
+			"id": "4024e97d-3ade-54e8-832b-faa2c1f172da",
+			"name": "Plan refund",
+			"type": "n8n-nodes-base.code",
+			"typeVersion": 2,
+			"position": [1540, 260]
+		},
+		{
+			"parameters": {
+				"resource": "row",
+				"operation": "insert",
+				"dataTableId": {
+					"__rl": true,
+					"mode": "list",
+					"value": ""
+				},
+				"columns": {
+					"mappingMode": "defineBelow",
+					"value": {
+						"orderId": "",
+						"status": "={{ $json.refund ? 'refund tried' : 'not refunded' }}",
+						"paymentKey": "={{ $json.paymentKey }}",
+						"amount": "={{ $json.amount }}",
+						"token": "={{ $json.token }}",
+						"paidAt": "={{ $now.toISO() }}"
+					},
+					"matchingColumns": [],
+					"schema": [
+						{
+							"id": "orderId",
+							"displayName": "orderId",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "status",
+							"displayName": "status",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paymentKey",
+							"displayName": "paymentKey",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "amount",
+							"displayName": "amount",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "token",
+							"displayName": "token",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						},
+						{
+							"id": "paidAt",
+							"displayName": "paidAt",
+							"type": "string",
+							"required": false,
+							"display": true,
+							"defaultMatch": false,
+							"canBeUsedToMatch": true
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "90e2375c-2e2e-5af2-8c4d-ead2ee36f9d8",
+			"name": "Record payment",
+			"type": "n8n-nodes-base.dataTable",
+			"typeVersion": 1,
+			"position": [1760, 260]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"caseSensitive": true,
+						"leftValue": "",
+						"typeValidation": "loose",
+						"version": 2
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "96ea61e9-c582-5f6c-a989-09e609d3202a",
+							"leftValue": "={{ $('Plan refund').first().json.refund }}",
+							"rightValue": "",
+							"operator": {
+								"type": "boolean",
+								"operation": "true",
+								"singleValue": true
+							}
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "613de8a7-0323-519f-a813-5a84b83bea88",
+			"name": "Refund?",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [1980, 260]
+		},
+		{
+			"parameters": {
+				"operation": "send",
+				"recipient": "={{ $('Plan refund').first().json.refundTo }}",
+				"token": "={{ $('Plan refund').first().json.token }}",
+				"amount": "={{ $('Plan refund').first().json.amount }}",
+				"additionalFields": {
+					"paymentReference": "={{ $('Plan refund').first().json.paymentKey }}"
+				}
+			},
+			"id": "b0c0ae89-f2ab-5468-a79d-ae7fffa875db",
+			"name": "Send refund",
+			"type": "n8n-nodes-jorvel.arcSend",
+			"typeVersion": 1,
+			"position": [2200, 180],
+			"onError": "continueRegularOutput"
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "5c23610d-2eda-5765-a160-5331c8f8aec9",
+							"name": "alert",
+							"value": "={{ $('Plan refund').first().json.what }}. {{ ['sent', 'already sent'].includes($json.status) ? 'Refunded to ' + $json.recipient + ': ' + $json.explorerLink : $json.status === 'unknown' ? 'A refund to ' + $json.recipient + ' was sent but is not confirmed. Check ' + $json.explorerLink + ' before doing anything else.' : 'The refund was not sent. ' + $('Plan refund').first().json.todo + ' ' + ($json.error ?? 'Open this run to see why.') }}",
+							"type": "string"
+						},
+						{
+							"id": "00958ff4-e3fb-578d-83d1-ab33d3520e84",
+							"name": "paymentKey",
+							"value": "={{ $('Plan refund').first().json.paymentKey }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "6055832d-3ee4-5e85-8011-de0233ca5ee5",
+			"name": "Alert: refund",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [2420, 180]
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "2fda3e5e-488c-5f98-b389-7e0fd651bd3e",
+							"name": "alert",
+							"value": "={{ $('Plan refund').first().json.what }}. {{ $('Plan refund').first().json.todo }}",
+							"type": "string"
+						},
+						{
+							"id": "b8cbc40f-7a16-56ff-b2ee-c98b16c81c9e",
+							"name": "paymentKey",
+							"value": "={{ $('Plan refund').first().json.paymentKey }}",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "92ebe8f8-9123-51a8-afeb-0a4deb52293b",
+			"name": "Alert: not refunded",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [2200, 340]
+		}
+	],
+	"connections": {
+		"Arc Payment Trigger": {
+			"main": [
+				[
+					{
+						"node": "Handled payments",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Handled payments": {
+			"main": [
+				[
+					{
+						"node": "Already handled?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Already handled?": {
+			"main": [
+				[
+					{
+						"node": "Skip",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Open orders",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Open orders": {
+			"main": [
+				[
+					{
+						"node": "Match order",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Match order": {
+			"main": [
+				[
+					{
+						"node": "Order found?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Order found?": {
+			"main": [
+				[
+					{
+						"node": "Mark paid",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Refund lookup",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Mark paid": {
+			"main": [
+				[
+					{
+						"node": "Claimed?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Claimed?": {
+			"main": [
+				[
+					{
+						"node": "Deliver product",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Refund lookup",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Refund lookup": {
+			"main": [
+				[
+					{
+						"node": "Plan refund",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Plan refund": {
+			"main": [
+				[
+					{
+						"node": "Record payment",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Record payment": {
+			"main": [
+				[
+					{
+						"node": "Refund?",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Refund?": {
+			"main": [
+				[
+					{
+						"node": "Send refund",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Alert: not refunded",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Send refund": {
+			"main": [
+				[
+					{
+						"node": "Alert: refund",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	}
+}
