@@ -56,7 +56,7 @@
 	"devDependencies": {
 		"@circle-fin/x402-batching": "4.0.1",
 		"@n8n/node-cli": "*",
-		"@noble/curves": "1.9.7",
+		"@noble/curves": "2.5.2",
 		"@noble/hashes": "1.8.0",
 		"@vitest/coverage-v8": "^4.1.12",
 		"@x402/core": "2.35.0",
